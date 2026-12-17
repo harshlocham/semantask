@@ -26,6 +26,8 @@ type MockTask = {
     description: string;
     status: string;
     pausedReason?: string | null;
+    lifecycleState?: string;
+    clarification?: Record<string, any> | null;
     version: number;
     updatedBy: null | string;
     retryCount?: number;
@@ -501,6 +503,150 @@ test("autonomy: pauses for clarification and resumes with the user's reply", asy
             assert.equal(resumed.completed, true);
             assert.equal(task.status, "completed");
             assert.equal(toolCalls.length, 1);
+        }
+    );
+
+    restoreEnvVar("LLM_API_KEY", previousKey);
+});
+
+function createClarificationHarness() {
+    const toolCalls: Array<{ toolName: string; input: Record<string, unknown> }> = [];
+    const registry = new ToolRegistry();
+    registry.register(
+        new RecordingTool("send_email", "Send email", toolCalls, [
+            {
+                summary: "Clarified email sent",
+                adapterSuccess: true,
+                evidence: { emailId: "clarified-1" },
+            },
+        ])
+    );
+
+    const task = createMockTask({
+        title: "Send email to team after clarification",
+        description: "Pause for clarification then complete send_email.",
+    });
+    const prompts: Array<Record<string, any>> = [];
+    const baseLlm = createLlmRequestFn();
+    const runner = new AgentRunner({
+        llmRequestFn: async (request: { model: string; input: string }) => {
+            prompts.push(JSON.parse(request.input));
+            return baseLlm();
+        },
+        taskModel: {
+            findById: async () => task as any,
+        },
+        toolRegistry: registry,
+        taskSuccessRegistry: {
+            validate: (toolName: string) => ({
+                validator: "autonomy-test",
+                passed: toolName === "send_email",
+                checks: [{ name: "terminal-step", passed: toolName === "send_email", details: null }],
+            }),
+        } as any,
+        internalBaseUrl: "http://mock-internal",
+        getLatestExecutionTaskAction: async () => ({
+            taskId: { toString: () => "task-1" },
+            conversationId: { toString: () => "conv-1" },
+            actionType: "none",
+            toolName: "none",
+            parameters: {},
+            messageId: null,
+            executionState: null,
+        }),
+    });
+
+    return { task, runner, prompts, toolCalls };
+}
+
+const askForRecipient: MockLlmPayload = {
+    toolName: "none",
+    arguments: {},
+    confidence: 0.2,
+    reasoning: "Need the recipient address before proceeding.",
+    noAction: true,
+    needsClarification: true,
+    clarificationQuestion: "Who should receive the email?",
+};
+
+test("autonomy: a reply stored on the task resumes the paused run and reaches the LLM", async () => {
+    const previousKey = process.env.LLM_API_KEY;
+    process.env.LLM_API_KEY = "test-key";
+    const { task, runner, prompts, toolCalls } = createClarificationHarness();
+
+    await withMockedFetch(
+        [askForRecipient, toolCallPayload("send_email", { to: ["team@chatapp.dev"], subject: "Clarified follow-up" })],
+        async () => {
+            const paused = await runner.runTask("task-1");
+            assert.equal(paused.completed, false);
+            assert.equal(task.status, "waiting_for_input");
+            assert.equal(task.clarification?.question, "Who should receive the email?");
+            assert.equal(task.clarification?.reply, null);
+            assert.equal(prompts[0]?.userPayload.clarification, null);
+
+            // What POST /api/tasks/:id/clarification persists before re-enqueueing.
+            task.clarification = { ...task.clarification, reply: "team@chatapp.dev", answeredAt: new Date() };
+
+            const resumed = await runner.runTask("task-1");
+            assert.equal(resumed.completed, true);
+            assert.equal(task.status, "completed");
+            assert.equal(task.pausedReason, null);
+            assert.ok(task.clarification?.resumedAt instanceof Date);
+            assert.equal(toolCalls.length, 1);
+
+            const resumedClarification = prompts[1]?.userPayload.clarification;
+            assert.match(resumedClarification.reply, /<UNTRUSTED_USER_CONTENT>\nteam@chatapp\.dev\n<\/UNTRUSTED_USER_CONTENT>/);
+            assert.match(resumedClarification.question, /Who should receive the email\?/);
+            assert.match(prompts[1]?.systemPrompt, /clarification\.reply/);
+        }
+    );
+
+    restoreEnvVar("LLM_API_KEY", previousKey);
+});
+
+test("autonomy: re-running a paused task without a reply never treats the question as the answer", async () => {
+    const previousKey = process.env.LLM_API_KEY;
+    process.env.LLM_API_KEY = "test-key";
+    const { task, runner, prompts } = createClarificationHarness();
+
+    await withMockedFetch(
+        [askForRecipient, askForRecipient],
+        async () => {
+            await runner.runTask("task-1");
+            assert.equal(task.pausedReason, "Who should receive the email?");
+
+            const rerun = await runner.runTask("task-1");
+            assert.equal(rerun.completed, false);
+            assert.equal(prompts.length, 2);
+            assert.equal(prompts[1]?.userPayload.clarification, null);
+            assert.equal(task.clarification?.reply, null);
+            assert.equal(task.clarification?.resumedAt, null);
+        }
+    );
+
+    restoreEnvVar("LLM_API_KEY", previousKey);
+});
+
+test("autonomy: a new question discards the previous reply", async () => {
+    const previousKey = process.env.LLM_API_KEY;
+    process.env.LLM_API_KEY = "test-key";
+    const { task, runner } = createClarificationHarness();
+
+    await withMockedFetch(
+        [
+            askForRecipient,
+            { ...askForRecipient, clarificationQuestion: "Which subject line should I use?" },
+        ],
+        async () => {
+            await runner.runTask("task-1");
+            task.clarification = { ...task.clarification, reply: "team@chatapp.dev", answeredAt: new Date() };
+
+            const pausedAgain = await runner.runTask("task-1");
+            assert.equal(pausedAgain.completed, false);
+            assert.equal(task.status, "waiting_for_input");
+            assert.equal(task.clarification?.question, "Which subject line should I use?");
+            assert.equal(task.clarification?.reply, null);
+            assert.equal(task.clarification?.resumedAt, null);
         }
     );
 

@@ -10,7 +10,7 @@ import { collectPreviousStepOutputs, llmDecisionSchema, normalizeParams, resolve
 import { createDefaultLLMProvider } from "../llm/index.js";
 import { parseJsonText } from "../llm/response-parser.js";
 import { runWithLLMUsageContext } from "../llm/usage-context.js";
-import { buildFencedTaskFields } from "../prompt-guard.js";
+import { buildFencedTaskFields, fenceUntrustedContent } from "../prompt-guard.js";
 import { listGrantedToolNames } from "@semantask/services/tool-grant.service";
 import type { AgentContext } from "./context.js";
 import type { ClarificationHandler } from "./clarification-handler.js";
@@ -35,6 +35,8 @@ import type {
     TaskPlanLike,
     VerificationOutcome,
 } from "./types.js";
+
+const CLARIFICATION_INSTRUCTION = "If `clarification` is present, the user has answered your earlier question: use clarification.reply and do not ask the same question again.";
 
 /**
  * Owns the agent execution loops. Composes the ToolExecutor, ShadowFsmWriter,
@@ -65,6 +67,31 @@ export class StepLoop {
             attempts: typeof task.executionHistory?.attempts === "number" ? task.executionHistory.attempts : 0,
             failures: typeof task.executionHistory?.failures === "number" ? task.executionHistory.failures : 0,
             results: Array.isArray(task.executionHistory?.results) ? task.executionHistory.results : [],
+        };
+    }
+
+    /**
+     * The user's answer to the latest clarification question: an explicit
+     * reply for this run, else the reply stored on the task. Never
+     * `pausedReason`, which holds the question.
+     */
+    private resolveClarificationReply(task: TaskDocumentLike, ctx?: RunTaskContext): string | null {
+        const explicit = typeof ctx?.clarificationReply === "string" ? ctx.clarificationReply.trim() : "";
+        if (explicit.length > 0) {
+            return explicit;
+        }
+        return this.clarification.getReply(task);
+    }
+
+    /** Fenced question/reply pair for decision prompts, or null when nothing was answered. */
+    private buildClarificationPromptContext(task: TaskDocumentLike, reply: string | null) {
+        if (!reply) {
+            return null;
+        }
+        const question = this.clarification.getQuestion(task);
+        return {
+            question: question ? fenceUntrustedContent(question) : null,
+            reply: fenceUntrustedContent(reply),
         };
     }
 
@@ -244,7 +271,8 @@ export class StepLoop {
         task: TaskDocumentLike,
         executionHistory: TaskExecutionHistory,
         availableTools: AvailableToolForDecision[],
-        iterationContext: IterationContextEntry[]
+        iterationContext: IterationContextEntry[],
+        clarificationReply: string | null = null,
     ): Promise<NextActionDecision> {
         const model = getAgentModelOrDefault();
         const confidenceThreshold = this.getConfidenceThreshold();
@@ -258,6 +286,7 @@ export class StepLoop {
             "Set noAction=true only when all requested outcomes are complete.",
             "For create_github_issue, always provide a detailed title and body.",
             "For send_email, set parameters.to to the literal recipient as the user wrote it: a name (e.g. \"harsh\") OR an exact email address the user provided. NEVER invent, fabricate, or guess an email address. NEVER use placeholder, example, or reserved domains (example.com, example.org, example.net, *.test, *.invalid, *.localhost, test.com, etc.). If the user gave only a name, put just the name in `to` — a downstream contact resolver will look it up. If you cannot determine the recipient, set needsClarification=true with a specific question such as \"What email address should I send to for <name>?\" and leave `to` empty.",
+            CLARIFICATION_INSTRUCTION,
             fenced.fenceInstruction,
         ].join(" ");
 
@@ -278,6 +307,7 @@ export class StepLoop {
             requestedOutcomes,
             completedOutcomes,
             iterationContext,
+            clarification: this.buildClarificationPromptContext(task, clarificationReply),
         };
 
         const llmRequest = {
@@ -680,6 +710,12 @@ Reply to confirm receipt or contact support if you have questions.
                 }
             }
 
+            // A reply stored by the clarification endpoint (or resumeTask) has
+            // reached a gated run: un-pause before either loop starts.
+            if (preflight && this.clarification.hasUnresumedReply(preflight)) {
+                await this.clarification.resume(preflight);
+            }
+
             if (this.ctx.persistentLoopEnabled) {
                 return await this.runTaskPersistent(taskId, runId, ctx);
             }
@@ -795,7 +831,13 @@ Reply to confirm receipt or contact support if you have questions.
                 try {
                     let decision: NextActionDecision;
                     try {
-                        decision = await this.decideNextAction(task, this.getExecutionHistory(task), availableTools, iterationContext);
+                        decision = await this.decideNextAction(
+                            task,
+                            this.getExecutionHistory(task),
+                            availableTools,
+                            iterationContext,
+                            this.resolveClarificationReply(task, ctx),
+                        );
                     } catch (err) {
                         const message = err instanceof Error ? err.message : String(err);
                         if (/abort/i.test(message)) {
@@ -866,11 +908,13 @@ Reply to confirm receipt or contact support if you have questions.
                             reason: decision.reasoning ?? "Clarification required.",
                             question: decision.clarificationQuestion ?? "Please provide more details.",
                         });
+                        const pausedQuestion = decision.clarificationQuestion ?? decision.reasoning ?? "Clarification required.";
                         await this.ctx.updateTask(task, {
                             status: "waiting_for_input",
                             lifecycleState: "paused",
-                            pausedReason: decision.clarificationQuestion ?? decision.reasoning ?? "Clarification required.",
+                            pausedReason: pausedQuestion,
                             blockedReason: decision.clarificationQuestion ?? "Awaiting clarification.",
+                            clarification: this.clarification.buildPendingClarification(pausedQuestion),
                             progress: 100,
                             result: {
                                 success: false,
@@ -1118,8 +1162,7 @@ Reply to confirm receipt or contact support if you have questions.
                     }, {
                         userId: this.getTaskUserId(task),
                         organizationId: task.organizationId?.toString?.() ?? null,
-                        clarificationReply: ctx?.clarificationReply
-                            ?? (typeof task.pausedReason === "string" ? task.pausedReason : null),
+                        clarificationReply: this.resolveClarificationReply(task, ctx),
                         pendingResolution: this.clarification.getPendingResolution(task),
                     });
 
@@ -1618,6 +1661,28 @@ Reply to confirm receipt or contact support if you have questions.
         });
     }
 
+    /**
+     * The step that paused for clarification was left `blocked`. Once the
+     * question has a reply, make it runnable again so the resumed run retries
+     * it instead of failing on a blocked step.
+     */
+    private async unblockAnsweredClarificationStep(task: TaskDocumentLike, plan: TaskPlanLike) {
+        const stepId = this.clarification.getAnsweredStepId(task);
+        if (!stepId) {
+            return;
+        }
+        const step = plan.steps.find((entry) => entry.stepId === stepId);
+        if (!step || step.state !== "blocked") {
+            return;
+        }
+        await this.updatePlanStepState(task._id.toString(), stepId, {
+            state: "ready",
+            lastError: null,
+        });
+        step.state = "ready";
+        step.lastError = null;
+    }
+
     private async pickNextRunnableStep(plan: TaskPlanLike): Promise<PlanStepLike | null> {
         const byId = new Map(plan.steps.map((step) => [step.stepId, step]));
 
@@ -1751,7 +1816,7 @@ Reply to confirm receipt or contact support if you have questions.
                 longTerm: input.longTermMemory.slice(0, 5),
             },
             previousStepOutputs: input.previousStepOutputs,
-            clarificationReply: input.clarificationReply ?? null,
+            clarification: this.buildClarificationPromptContext(input.task, input.clarificationReply ?? null),
             previousError: input.previousError ?? null,
             previousParameters: input.previousParameters ?? null,
             iteration: input.iteration,
@@ -1761,6 +1826,7 @@ Reply to confirm receipt or contact support if you have questions.
             "Return one JSON object only with keys: tool, confidence, parameters, reasoning, needsClarification, clarificationQuestion.",
             "No extra text.",
             "For send_email, set parameters.to to the literal recipient as the user wrote it: a name (e.g. \"harsh\") OR an exact email address the user provided. NEVER invent, fabricate, or guess an email address. NEVER use placeholder, example, or reserved domains (example.com, example.org, example.net, *.test, *.invalid, *.localhost, test.com, etc.). If only a name was provided, pass that name as the recipient — the resolver will look it up. If the recipient is unknown, set needsClarification=true with a specific question.",
+            CLARIFICATION_INSTRUCTION,
             fenced.fenceInstruction,
         ].join(" ");
 
@@ -1897,7 +1963,8 @@ Reply to confirm receipt or contact support if you have questions.
 
         try {
             await this.shadow.startShadowExecutionRun(task, runId);
-            await this.ensurePlan(task);
+            const initialPlan = await this.ensurePlan(task);
+            await this.unblockAnsweredClarificationStep(task, initialPlan);
             await this.transitionLifecycle(task, "ready");
             await this.shadow.persistShadowExecutionState(task, { type: "PLAN_READY" });
 
@@ -2003,15 +2070,7 @@ Reply to confirm receipt or contact support if you have questions.
                     });
 
                     const previousStepOutputs = this.buildPreviousStepOutputs(plan);
-                    const clarificationReply = (typeof ctx?.clarificationReply === "string" && ctx.clarificationReply.trim().length > 0
-                        ? ctx.clarificationReply
-                        : null)
-                        ?? (typeof latestTask.pausedReason === "string" && latestTask.pausedReason.trim().length > 0
-                            ? latestTask.pausedReason
-                            : null);
-                    if (clarificationReply && latestTask.pausedReason) {
-                        await this.ctx.updateTask(latestTask, { pausedReason: null });
-                    }
+                    const clarificationReply = this.resolveClarificationReply(latestTask, ctx);
 
                     const memory = await this.ctx.retrieveMemoryFn({
                         taskId,

@@ -181,6 +181,19 @@ export interface MessageTaskMetadata {
     semanticProcessedAt?: string | null;
 }
 
+/**
+ * A question the agent asked mid-run, and the reply that resumes it.
+ * `reply` stays null until someone answers.
+ */
+export interface TaskClarification {
+    question: string;
+    reply: string | null;
+    stepId: string | null;
+    askedAt: string | null;
+    answeredAt: string | null;
+    answeredBy: string | null;
+}
+
 export interface TaskRecord {
     _id: string;
     conversationId: string;
@@ -234,6 +247,8 @@ export interface TaskRecord {
     stateHistory?: import("./execution-state.js").ExecutionStateHistoryEntry[];
     blockedReason?: string | null;
     pausedReason?: string | null;
+    /** Latest agent question, with the reply once given. */
+    clarification?: TaskClarification | null;
     progress: number;
     checkpoints: TaskCheckpoint[];
     executionHistory: TaskExecutionHistory;

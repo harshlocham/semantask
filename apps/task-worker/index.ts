@@ -226,6 +226,8 @@ type TaskExecutionRequestedPayload = {
     semanticType?: MessageSemanticType;
     explicitManagerRequest?: boolean;
     humanApprovedExecution?: boolean;
+    /** Set when a clarification reply resumes a paused run; unique per answer. */
+    clarificationResumeId?: string;
 };
 
 type TaskExecutionApprovedPayload = {
@@ -328,6 +330,9 @@ function normalizeTaskExecutionRequestedPayload(payload: Record<string, unknown>
             : false,
         explicitManagerRequest: payload.explicitManagerRequest === true,
         humanApprovedExecution: payload.humanApprovedExecution === true,
+        ...(typeof payload.clarificationResumeId === "string" && payload.clarificationResumeId.length > 0
+            ? { clarificationResumeId: payload.clarificationResumeId }
+            : {}),
     };
 }
 
@@ -961,7 +966,9 @@ async function processTaskExecutionRequested(payload: NormalizedTaskExecutionReq
                     },
                 },
                 reason: `Action requires human approval before execution. ${policyDecision.reasons.join(" ")}`,
-                idempotencyKey: `${payload.taskId}:${payload.actionType}:${payload.triggerMessageId}:approval_pending`,
+                // A clarification resume reuses the original trigger; without its own
+                // suffix the approval row collides with the first run's and is skipped.
+                idempotencyKey: `${payload.taskId}:${payload.actionType}:${payload.triggerMessageId}:approval_pending${payload.clarificationResumeId ? `:${payload.clarificationResumeId}` : ""}`,
             });
 
             if (organizationId && pendingAction?._id) {

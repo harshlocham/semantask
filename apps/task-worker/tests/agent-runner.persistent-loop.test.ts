@@ -34,6 +34,7 @@ type MockTask = {
     iterationCount?: number;
     blockedReason?: string | null;
     pausedReason?: string | null;
+    clarification?: Record<string, any> | null;
     progress?: number;
     checkpoints?: Array<{ step: string; status: string; timestamp: string }>;
     executionHistory?: {
@@ -240,6 +241,7 @@ function createRunnerHarness(options?: {
     useProviderLlm?: boolean;
     usePlanner?: boolean;
     planFactory?: () => PlanDoc;
+    onLlmRequest?: (input: Record<string, any>) => void;
 }) {
     const task = createMockTask();
     let plan = options?.usePlanner ? null : createPlan(Boolean(options?.withFallbackPlan), options?.fallbackPolicy ?? "dependency_preserving");
@@ -311,7 +313,15 @@ function createRunnerHarness(options?: {
         assertTransitionFn: () => {
             // no-op for deterministic tests
         },
-        llmRequestFn: options?.useProviderLlm ? undefined : createLlmRequestFn(),
+        llmRequestFn: options?.useProviderLlm
+            ? undefined
+            : (() => {
+                const base = createLlmRequestFn();
+                return async (request: { model: string; input: string }) => {
+                    options?.onLlmRequest?.(JSON.parse(request.input));
+                    return base();
+                };
+            })(),
         getTaskPlanFn: async () => (plan as any),
         createOrRefreshTaskPlanFn: async () => {
             plan = options?.planFactory?.() ?? createPlan(Boolean(options?.withFallbackPlan), options?.fallbackPolicy ?? "dependency_preserving");
@@ -554,4 +564,54 @@ test("persistent loop: self-heals a failed tool execution before retry schedulin
 
     assert.equal(harness.sendEmailTool.calls.length, 2);
     assert.equal(harness.sendEmailTool.calls[1]?.input.subject, "Corrected attempt");
+});
+
+test("persistent loop: a stored clarification reply unblocks the paused step and reaches the LLM", async () => {
+    const prompts: Array<Record<string, any>> = [];
+    const harness = createRunnerHarness({ onLlmRequest: (input) => prompts.push(input) });
+
+    await withMockedFetch(
+        [
+            {
+                toolName: "none",
+                arguments: {},
+                needsClarification: true,
+                clarificationQuestion: "Which address should get the update?",
+            },
+            { toolName: "send_email", arguments: { to: ["ops@chatapp.dev"], subject: "Update" } },
+        ],
+        async () => {
+            const paused = await harness.runner.runTask("task-1");
+            assert.equal(paused.completed, false);
+            assert.equal(harness.task.status, "waiting_for_input");
+            assert.equal(harness.plan.steps[0]?.state, "blocked");
+            assert.equal(harness.task.clarification?.question, "Which address should get the update?");
+            assert.equal(harness.task.clarification?.stepId, "step-1");
+            assert.equal(harness.task.clarification?.reply, null);
+
+            // What POST /api/tasks/:id/clarification persists before re-enqueueing.
+            harness.task.clarification = {
+                ...harness.task.clarification,
+                reply: "ops@chatapp.dev",
+                answeredAt: new Date(),
+            };
+
+            const resumed = await harness.runner.runTask("task-1");
+            assert.equal(resumed.completed, true);
+        }
+    );
+
+    assert.equal(harness.plan.steps[0]?.state, "completed");
+    assert.equal(harness.sendEmailTool.calls.length, 1);
+    assert.equal(harness.task.pausedReason, null);
+    assert.ok(harness.task.clarification?.resumedAt instanceof Date);
+    assert.ok(
+        harness.stepPatches.some((entry) => entry.stepId === "step-1" && entry.patch.state === "ready"),
+        "the blocked step is reset to ready on resume"
+    );
+
+    const resumedPrompt = prompts.at(-1);
+    assert.match(resumedPrompt?.userPayload.clarification.reply, /<UNTRUSTED_USER_CONTENT>\nops@chatapp\.dev\n/);
+    assert.match(resumedPrompt?.userPayload.clarification.question, /Which address should get the update\?/);
+    assert.equal(resumedPrompt?.userPayload.clarificationReply, undefined);
 });

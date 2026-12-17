@@ -271,6 +271,10 @@ export class AgentContext {
             task.blockedReason = patch.blockedReason;
             changed = true;
         }
+        if (patch.clarification !== undefined && JSON.stringify(task.clarification ?? null) !== JSON.stringify(patch.clarification)) {
+            task.clarification = patch.clarification;
+            changed = true;
+        }
 
         if (!changed) {
             return task;

@@ -483,6 +483,38 @@ export async function requestTaskExecutionApi(
     return payload.data;
 }
 
+/** Answer a paused agent run's question; the run resumes through the normal gates. */
+export async function answerTaskClarificationApi(
+    taskId: string,
+    reply: string
+): Promise<{ enqueued: boolean }> {
+    const response = await authenticatedFetch(
+        `/api/tasks/${encodeURIComponent(taskId)}/clarification`,
+        {
+            method: "POST",
+            body: JSON.stringify({ reply }),
+        }
+    );
+    const rawText = await response.text();
+    const payload = parseAuthPayload(rawText) as ApiErrorPayload & {
+        success?: boolean;
+        data?: { enqueued: boolean };
+    } | null;
+
+    if (!response.ok) {
+        throw new ApiHttpError(
+            response.status,
+            payload?.error || rawText || `Request failed with status ${response.status}`
+        );
+    }
+
+    if (!payload?.data) {
+        throw new ApiHttpError(500, "Invalid clarification response");
+    }
+
+    return payload.data;
+}
+
 export type WorkSuggestionListResult = {
     items: WorkSuggestionRecord[];
     pagination: {

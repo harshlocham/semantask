@@ -22,6 +22,22 @@ export type ExecutionActionRecord = {
     idempotencyKey?: string | null;
 };
 
+/**
+ * Persisted clarification state on a task (`Task.clarification`). The question
+ * is written when the run pauses; `reply` is written by whoever answers it and
+ * is what a resumed run reads — never `pausedReason`, which holds the question.
+ */
+export type StoredClarification = {
+    question: string;
+    reply?: string | null;
+    stepId?: string | null;
+    pendingResolution?: import("../entity-resolution.service.js").PendingResolution | Record<string, unknown> | null;
+    askedAt?: Date | null;
+    answeredAt?: Date | null;
+    answeredBy?: { toString(): string } | string | null;
+    resumedAt?: Date | null;
+};
+
 export type TaskDocumentLike = {
     _id: { toString(): string };
     conversationId: { toString(): string };
@@ -43,6 +59,7 @@ export type TaskDocumentLike = {
     leaseExpiresAt?: Date | null;
     blockedReason?: string | null;
     pausedReason?: string | null;
+    clarification?: StoredClarification | null;
     progress?: number;
     checkpoints?: TaskCheckpoint[];
     executionHistory?: TaskExecutionHistory;
@@ -220,6 +237,7 @@ export type UpdateTaskPatch = {
     result?: TaskResult;
     pausedReason?: string | null;
     blockedReason?: string | null;
+    clarification?: StoredClarification | null;
 };
 
 export function wait(ms: number) {
