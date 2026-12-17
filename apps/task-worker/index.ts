@@ -761,6 +761,19 @@ async function processTaskExecutionRequested(payload: NormalizedTaskExecutionReq
             },
         });
 
+        // Move the FSM off any earlier awaiting_approval state, as the policy
+        // block path does. Otherwise lifecycleState stays waiting_for_approval
+        // and the board keeps showing an approved task as awaiting approval.
+        await emitPolicyShadowState({
+            taskId: payload.taskId,
+            workerId: WORKER_ID,
+            source: "processTaskExecutionRequested.suggest_only_blocked",
+            events: [
+                { type: "POLICY_EVALUATE" },
+                { type: "POLICY_BLOCKED", reason: blockedReason, decidedAt: new Date().toISOString() },
+            ],
+        });
+
         await emitTaskExecutionUpdate({
             taskId: payload.taskId,
             conversationId: payload.conversationId,

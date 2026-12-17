@@ -13,3 +13,5 @@ reviewer's approval now satisfies `approval_required`, so approved runs in
 `suggest_only`, an approved request is stopped before the agent run with a clear
 reason, since tools cannot run in that mode; the unused mode-denial bypass is
 removed.
+The task's lifecycle state also moves to `failed` there, so the board no longer
+shows an approved task as awaiting approval.
