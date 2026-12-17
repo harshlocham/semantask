@@ -1,0 +1,126 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import {
+    buildApprovalPendingIdempotencyKey,
+    buildApprovalPendingPatchAfter,
+    isApprovalSatisfiedByReviewer,
+} from "../services/approval-pending-action.js";
+import {
+    isApprovedReentryUnderSuggestOnly,
+    resolveApprovedReentryFlags,
+    resolveSuggestOnlyPolicyOverride,
+    shouldSkipSuggestOnlyIngressFailClosed,
+} from "../services/suggest-only-execution-gate.js";
+
+const base = {
+    taskId: "task-1",
+    actionType: "none",
+    triggerMessageId: "msg-1",
+    parameters: { titleHint: "Email launch notes" },
+};
+
+test("approval row records an explicit manager request", () => {
+    const patchAfter = buildApprovalPendingPatchAfter(
+        { ...base, explicitManagerRequest: true },
+        1,
+        { outcome: "blocked" }
+    );
+    assert.equal(patchAfter.explicitManagerRequest, true);
+    assert.equal(patchAfter.status, "approval_pending");
+    assert.deepEqual(patchAfter.policyDecision, { outcome: "blocked" });
+});
+
+test("a worker-written approval row never counts as a request generation", () => {
+    // requestTaskExecution derives its key from rows carrying
+    // explicitRequestFlowVersion. A clarification resume's approval row can
+    // settle while a request is in flight, so it must not carry the marker.
+    const patchAfter = buildApprovalPendingPatchAfter(
+        { ...base, explicitManagerRequest: true, clarificationResumeId: "r1" },
+        1,
+        null
+    );
+    assert.equal(patchAfter.explicitManagerRequest, true);
+    assert.equal("explicitRequestFlowVersion" in patchAfter, false);
+});
+
+test("approval row for any other request is not marked explicit", () => {
+    assert.equal(buildApprovalPendingPatchAfter(base, 0.9, null).explicitManagerRequest, false);
+    assert.equal(
+        buildApprovalPendingPatchAfter({ ...base, explicitManagerRequest: false }, 0.9, null).explicitManagerRequest,
+        false
+    );
+});
+
+test("approving an explicit request's row marks the re-entry approved, which suggest_only stops at ingress", () => {
+    const patchAfter = buildApprovalPendingPatchAfter({ ...base, explicitManagerRequest: true }, 1, null);
+    const flags = resolveApprovedReentryFlags(patchAfter);
+    assert.deepEqual(flags, { explicitManagerRequest: true, humanApprovedExecution: true });
+
+    // Under suggest_only: no ingress skip and no mode-denial bypass.
+    assert.equal(shouldSkipSuggestOnlyIngressFailClosed(flags), false);
+    assert.equal(isApprovedReentryUnderSuggestOnly(flags), true);
+    const override = resolveSuggestOnlyPolicyOverride({
+        policyOutcome: "blocked",
+        modeDeniedBySuggestOnly: true,
+        needsApproval: false,
+        ...flags,
+    });
+    assert.deepEqual(override, { forceApprovalForExplicit: false });
+});
+
+test("approving a non-explicit row is never treated as an approved explicit re-entry", () => {
+    const patchAfter = buildApprovalPendingPatchAfter({ ...base, explicitManagerRequest: false }, 1, null);
+    const flags = resolveApprovedReentryFlags(patchAfter);
+    assert.deepEqual(flags, { explicitManagerRequest: false, humanApprovedExecution: false });
+
+    assert.equal(shouldSkipSuggestOnlyIngressFailClosed(flags), false);
+    assert.equal(isApprovedReentryUnderSuggestOnly(flags), false);
+});
+
+test("re-entry flags ignore anything but a literal true marker", () => {
+    for (const value of [undefined, "true", 1, null, false]) {
+        assert.deepEqual(resolveApprovedReentryFlags({ explicitManagerRequest: value }), {
+            explicitManagerRequest: false,
+            humanApprovedExecution: false,
+        });
+    }
+});
+
+test("approval key is stable per delivery and unique per clarification resume", () => {
+    assert.equal(buildApprovalPendingIdempotencyKey(base), "task-1:none:msg-1:approval_pending");
+    assert.equal(
+        buildApprovalPendingIdempotencyKey({ ...base, clarificationResumeId: "r1" }),
+        "task-1:none:msg-1:approval_pending:r1"
+    );
+});
+
+test("a reviewer's approval satisfies approval_required only", () => {
+    const approved = { approvedTaskActionId: "action-1", approvedExplicitManagerRequest: true };
+    assert.equal(isApprovalSatisfiedByReviewer({ policyOutcome: "approval_required", ...approved }), true);
+    assert.equal(isApprovalSatisfiedByReviewer({ policyOutcome: "blocked", ...approved }), false);
+    assert.equal(isApprovalSatisfiedByReviewer({ policyOutcome: "auto_execute", ...approved }), false);
+});
+
+test("only an approved explicit manager request satisfies approval_required", () => {
+    // A tool-specific approval names exact parameters the planner need not
+    // reproduce, so it must not unlock an open-ended agent run.
+    assert.equal(
+        isApprovalSatisfiedByReviewer({ policyOutcome: "approval_required", approvedTaskActionId: "action-1" }),
+        false
+    );
+    assert.equal(
+        isApprovalSatisfiedByReviewer({
+            policyOutcome: "approval_required",
+            approvedTaskActionId: "action-1",
+            approvedExplicitManagerRequest: false,
+        }),
+        false
+    );
+});
+
+test("without a recorded approval, approval_required still requires one", () => {
+    const explicit = { approvedExplicitManagerRequest: true };
+    assert.equal(isApprovalSatisfiedByReviewer({ policyOutcome: "approval_required", ...explicit }), false);
+    assert.equal(isApprovalSatisfiedByReviewer({ policyOutcome: "approval_required", approvedTaskActionId: "", ...explicit }), false);
+    assert.equal(isApprovalSatisfiedByReviewer({ policyOutcome: "approval_required", approvedTaskActionId: null, ...explicit }), false);
+});

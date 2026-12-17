@@ -49,6 +49,29 @@ test("blocked policy path drives shadow FSM to policy_blocked", () => {
     assert.equal(deriveLegacyLifecycleState(state), "failed");
 });
 
+test("suggest_only block after approval moves the task off awaiting_approval", () => {
+    // The approval step left the task in awaiting_approval. The approved
+    // re-entry is then stopped at the suggest_only ingress guard.
+    const awaiting = applyPolicyEvents(null, [
+        { type: "POLICY_EVALUATE" },
+        { type: "POLICY_APPROVAL_REQUIRED", actionType: "none", requestedAt: "2026-07-02T00:00:00.000Z" },
+    ]).state;
+    assert.equal(deriveLegacyLifecycleState(awaiting), "waiting_for_approval");
+
+    const { state, allLegal } = applyPolicyEvents(awaiting, [
+        { type: "POLICY_EVALUATE" },
+        {
+            type: "POLICY_BLOCKED",
+            reason: "Approved, but execution mode is suggest_only, so AI tools cannot run.",
+            decidedAt: "2026-07-02T00:01:00.000Z",
+        },
+    ]);
+
+    assert.equal(allLegal, true);
+    assert.equal(state.kind, "policy_blocked");
+    assert.equal(deriveLegacyLifecycleState(state), "failed");
+});
+
 test("approval policy path drives shadow FSM to awaiting_approval", () => {
     const events: ExecutionEvent[] = [
         { type: "POLICY_EVALUATE" },

@@ -16,7 +16,9 @@ import {
 import {
     buildTaskActionIdempotencyKey,
     createTaskAction,
+    EXPLICIT_REQUEST_FLOW_VERSION,
     getInFlightExplicitRequestTaskAction,
+    countSettledExplicitRequestTaskActions,
 } from "./repositories/task.repo";
 import { enqueueTaskExecutionRequested } from "./task-execution-enqueue.service";
 
@@ -102,40 +104,50 @@ export async function requestTaskExecution(
         ? task.sourceMessageIds[0].toString()
         : input.taskId;
 
-    let taskAction: ITaskAction;
-    try {
-        taskAction = await createTaskAction({
-            taskId: input.taskId,
-            conversationId,
-            actorType: "user",
-            actorId: input.actorUserId,
-            actionType: "none",
-            toolName: "none",
-            messageId: task.sourceMessageIds?.[0] ? task.sourceMessageIds[0].toString() : null,
-            parameters,
-            executionState: "requested",
-            summary: serializeActionSummary(task, input.reason),
-            error: null,
-            patch: {
-                before: null,
-                after: {
-                    actionType: "none",
-                    toolName: "none",
-                    source: "explicit-manager-request",
-                    explicitManagerRequest: true,
-                    needsApproval: true,
+    // One key per request generation: the number of settled requests. It
+    // cannot change while a request is in flight, so concurrent requests get
+    // the same key and collide (the loser returns the winner as
+    // alreadyPending). A request made after the previous one settled gets a
+    // fresh key.
+    let taskAction: ITaskAction | null = null;
+    for (let attempt = 0; attempt < 2 && !taskAction; attempt += 1) {
+        const settledRequests = await countSettledExplicitRequestTaskActions(input.taskId);
+        try {
+            taskAction = await createTaskAction({
+                taskId: input.taskId,
+                conversationId,
+                actorType: "user",
+                actorId: input.actorUserId,
+                actionType: "none",
+                toolName: "none",
+                messageId: task.sourceMessageIds?.[0] ? task.sourceMessageIds[0].toString() : null,
+                parameters,
+                executionState: "requested",
+                summary: serializeActionSummary(task, input.reason),
+                error: null,
+                patch: {
+                    before: null,
+                    after: {
+                        actionType: "none",
+                        toolName: "none",
+                        source: "explicit-manager-request",
+                        explicitManagerRequest: true,
+                        explicitRequestFlowVersion: EXPLICIT_REQUEST_FLOW_VERSION,
+                        needsApproval: true,
+                    },
                 },
-            },
-            reason: input.reason?.trim() || "Manager requested AI tool execution",
-            idempotencyKey: buildTaskActionIdempotencyKey(
-                input.taskId,
-                "requested:none",
-                `explicit-${input.actorUserId}`
-            ),
-        });
-    } catch (error) {
-        const maybeMongoError = error as { code?: number };
-        if (maybeMongoError?.code === 11000) {
+                reason: input.reason?.trim() || "Manager requested AI tool execution",
+                idempotencyKey: buildTaskActionIdempotencyKey(
+                    input.taskId,
+                    "requested:none",
+                    `explicit-gen-${settledRequests}`
+                ),
+            });
+        } catch (error) {
+            const maybeMongoError = error as { code?: number };
+            if (maybeMongoError?.code !== 11000) {
+                throw error;
+            }
             const racedInFlight = await getInFlightExplicitRequestTaskAction(input.taskId);
             if (racedInFlight) {
                 return {
@@ -144,12 +156,19 @@ export async function requestTaskExecution(
                     alreadyPending: true,
                 };
             }
+            // The colliding request settled before we could return it, so the
+            // count has moved on: retry once with the next generation.
+            if (attempt === 1) {
+                throw error;
+            }
         }
-        throw error;
+    }
+    if (!taskAction) {
+        throw new Error("Failed to create the execution request");
     }
 
     const enqueueResult = await enqueueTaskExecutionRequested({
-        dedupeKey: `task.execution.requested:${input.taskId}:explicit:${input.actorUserId}`,
+        dedupeKey: `task.execution.requested:${input.taskId}:explicit:${taskAction._id.toString()}`,
         executionMode,
         explicitManagerRequest: true,
         payload: {
@@ -163,6 +182,9 @@ export async function requestTaskExecution(
             confidence: 1,
             needsApproval: true,
             explicitManagerRequest: true,
+            // The worker settles this row: promoted to approval_pending, or
+            // moved to approved/blocked when policy decides without a reviewer.
+            requestTaskActionId: taskAction._id.toString(),
         },
     });
 

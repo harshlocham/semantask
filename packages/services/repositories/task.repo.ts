@@ -379,8 +379,24 @@ export async function getPendingApprovalTaskActionForTask(taskId: string): Promi
 }
 
 /**
- * Find an in-flight explicit manager request action that has not yet reached
- * approval_pending (worker may still be processing `requested`).
+ * Marker on explicit request rows the worker settles. Rows written before the
+ * worker settled them stay `requested` forever, so only marked rows count as
+ * in flight while `requested`.
+ */
+export const EXPLICIT_REQUEST_FLOW_VERSION = 2;
+
+/** Request states that count as in flight; see getInFlightExplicitRequestTaskAction. */
+const IN_FLIGHT_EXPLICIT_REQUEST_STATES = [
+    { executionState: "approval_pending" },
+    {
+        executionState: "requested",
+        "patch.after.explicitRequestFlowVersion": EXPLICIT_REQUEST_FLOW_VERSION,
+    },
+];
+
+/**
+ * Find an in-flight explicit manager request: one the worker has not picked up
+ * yet (`requested`), or one awaiting a reviewer (`approval_pending`).
  */
 export async function getInFlightExplicitRequestTaskAction(
     taskId: string
@@ -388,11 +404,101 @@ export async function getInFlightExplicitRequestTaskAction(
     await connectToDatabase();
     return TaskActionModel.findOne({
         taskId: toObjectId(taskId),
-        executionState: { $in: ["requested", "approval_pending"] },
         "patch.after.explicitManagerRequest": true,
+        $or: IN_FLIGHT_EXPLICIT_REQUEST_STATES,
     })
         .sort({ createdAt: -1 })
         .exec();
+}
+
+/**
+ * Number of settled requests made through requestTaskExecution; a new
+ * request's idempotency key is derived from it. Only rows carrying
+ * EXPLICIT_REQUEST_FLOW_VERSION count. Other explicit rows, such as the
+ * approval row a clarification resume writes, can settle while a request is
+ * in flight and would move the count under it. A counted row settles only
+ * after it was the one in-flight request, settled rows never return to an
+ * in-flight state, the marker survives every later write, and TaskActions are
+ * not deleted. So the count stays fixed while a request is in flight
+ * (concurrent requests collide on one key) and grows once it settles. It does
+ * not depend on createdAt or ObjectId order, which clock skew can reverse.
+ */
+export async function countSettledExplicitRequestTaskActions(taskId: string): Promise<number> {
+    await connectToDatabase();
+    return TaskActionModel.countDocuments({
+        taskId: toObjectId(taskId),
+        "patch.after.explicitManagerRequest": true,
+        "patch.after.explicitRequestFlowVersion": EXPLICIT_REQUEST_FLOW_VERSION,
+        executionState: { $nin: ["requested", "approval_pending"] },
+    }).exec();
+}
+
+function explicitRequestFilter(taskActionId: string, taskId: string) {
+    return {
+        _id: toObjectId(taskActionId),
+        taskId: toObjectId(taskId),
+        "patch.after.explicitManagerRequest": true,
+    };
+}
+
+/**
+ * Policy requires approval for an explicit request: the request row itself
+ * becomes the row a reviewer approves, so its `explicitManagerRequest` marker
+ * reaches the approval decision. Idempotent under redelivery: returns the row
+ * in whatever state it is already in, or null when there is no such row.
+ */
+export async function promoteExplicitRequestToApprovalPending(input: {
+    taskActionId: string;
+    taskId: string;
+    policyDecision: unknown;
+    reason: string;
+}): Promise<ITaskAction | null> {
+    if (!Types.ObjectId.isValid(input.taskActionId) || !Types.ObjectId.isValid(input.taskId)) {
+        return null;
+    }
+    await connectToDatabase();
+    const filter = explicitRequestFilter(input.taskActionId, input.taskId);
+    const promoted = await TaskActionModel.findOneAndUpdate(
+        { ...filter, executionState: "requested" },
+        {
+            $set: {
+                executionState: "approval_pending",
+                reason: input.reason,
+                "patch.after.status": "approval_pending",
+                "patch.after.policyDecision": input.policyDecision,
+            },
+        },
+        { new: true }
+    ).exec();
+    if (promoted) {
+        return promoted;
+    }
+    return TaskActionModel.findOne(filter).exec();
+}
+
+/**
+ * Policy decided an explicit request without a reviewer: `approved` when it
+ * runs, `blocked` when it is refused. Only moves a row still in `requested`.
+ */
+export async function settleExplicitRequest(input: {
+    taskActionId: string;
+    taskId: string;
+    executionState: "approved" | "blocked";
+    error?: string | null;
+}): Promise<void> {
+    if (!Types.ObjectId.isValid(input.taskActionId) || !Types.ObjectId.isValid(input.taskId)) {
+        return;
+    }
+    await connectToDatabase();
+    await TaskActionModel.updateOne(
+        { ...explicitRequestFilter(input.taskActionId, input.taskId), executionState: "requested" },
+        {
+            $set: {
+                executionState: input.executionState,
+                error: input.error ?? null,
+            },
+        }
+    ).exec();
 }
 
 export async function getPendingApprovalTaskActionsForOrganization(
