@@ -412,20 +412,24 @@ export async function getInFlightExplicitRequestTaskAction(
 }
 
 /**
- * Number of explicit manager request rows that are no longer in flight; a new
- * request's idempotency key is derived from it. Settled rows never return to
- * an in-flight state and TaskActions are not deleted, so the count only grows:
- * it stays fixed while a request is in flight (concurrent requests collide on
- * one key) and moves on once that request settles. Unlike "latest settled
- * row", it does not depend on createdAt or ObjectId order, which clock skew
- * between instances can reverse.
+ * Number of settled requests made through requestTaskExecution; a new
+ * request's idempotency key is derived from it. Only rows carrying
+ * EXPLICIT_REQUEST_FLOW_VERSION count. Other explicit rows, such as the
+ * approval row a clarification resume writes, can settle while a request is
+ * in flight and would move the count under it. A counted row settles only
+ * after it was the one in-flight request, settled rows never return to an
+ * in-flight state, the marker survives every later write, and TaskActions are
+ * not deleted. So the count stays fixed while a request is in flight
+ * (concurrent requests collide on one key) and grows once it settles. It does
+ * not depend on createdAt or ObjectId order, which clock skew can reverse.
  */
 export async function countSettledExplicitRequestTaskActions(taskId: string): Promise<number> {
     await connectToDatabase();
     return TaskActionModel.countDocuments({
         taskId: toObjectId(taskId),
         "patch.after.explicitManagerRequest": true,
-        $nor: IN_FLIGHT_EXPLICIT_REQUEST_STATES,
+        "patch.after.explicitRequestFlowVersion": EXPLICIT_REQUEST_FLOW_VERSION,
+        executionState: { $nin: ["requested", "approval_pending"] },
     }).exec();
 }
 

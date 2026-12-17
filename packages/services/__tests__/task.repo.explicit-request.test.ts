@@ -57,21 +57,21 @@ describe("explicit request rows", () => {
         ]);
     });
 
-    it("derives a request generation by counting rows no longer in flight", async () => {
-        findOne.mockReturnValue(sorted(null));
+    it("derives a request generation by counting only settled request rows", async () => {
         countDocuments.mockReturnValue(exec(3));
 
-        await getInFlightExplicitRequestTaskAction(taskId);
         const generation = await countSettledExplicitRequestTaskActions(taskId);
 
-        // A count, not "latest settled row": it cannot change while a request
-        // is in flight, so concurrent requests collide, and it does not depend
-        // on createdAt or ObjectId order, which clock skew can reverse.
         expect(generation).toBe(3);
-        const [inFlightFilter] = findOne.mock.calls[0] as [any];
-        const [settledFilter] = countDocuments.mock.calls[0] as [any];
-        expect(settledFilter["patch.after.explicitManagerRequest"]).toBe(true);
-        expect(settledFilter.$nor).toEqual(inFlightFilter.$or);
+        const [filter] = countDocuments.mock.calls[0] as [any];
+        expect(filter.taskId.toString()).toBe(taskId);
+        expect(filter["patch.after.explicitManagerRequest"]).toBe(true);
+        // Only rows requestTaskExecution wrote. A clarification resume's
+        // approval row is also explicit, but it can settle while a request is
+        // in flight; counting it would hand a concurrent request a fresh key.
+        expect(filter["patch.after.explicitRequestFlowVersion"]).toBe(EXPLICIT_REQUEST_FLOW_VERSION);
+        // In-flight rows never count, so the count cannot move under a request.
+        expect(filter.executionState).toEqual({ $nin: ["requested", "approval_pending"] });
     });
 
     it("promotes a requested row to approval_pending, keeping its explicit marker", async () => {

@@ -30,6 +30,19 @@ test("approval row records an explicit manager request", () => {
     assert.deepEqual(patchAfter.policyDecision, { outcome: "blocked" });
 });
 
+test("a worker-written approval row never counts as a request generation", () => {
+    // requestTaskExecution derives its key from rows carrying
+    // explicitRequestFlowVersion. A clarification resume's approval row can
+    // settle while a request is in flight, so it must not carry the marker.
+    const patchAfter = buildApprovalPendingPatchAfter(
+        { ...base, explicitManagerRequest: true, clarificationResumeId: "r1" },
+        1,
+        null
+    );
+    assert.equal(patchAfter.explicitManagerRequest, true);
+    assert.equal("explicitRequestFlowVersion" in patchAfter, false);
+});
+
 test("approval row for any other request is not marked explicit", () => {
     assert.equal(buildApprovalPendingPatchAfter(base, 0.9, null).explicitManagerRequest, false);
     assert.equal(
