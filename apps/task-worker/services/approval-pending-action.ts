@@ -52,12 +52,22 @@ export function buildApprovalPendingIdempotencyKey(input: ApprovalPendingInput):
  * the `require_approval` mode cap; without this, the re-entry asks for approval
  * again and never runs. It never overrides `blocked`, and suggest_only keeps its
  * own S2.4 rules in suggest-only-execution-gate.ts.
+ *
+ * Only an approved explicit manager request ("Allow AI tools") counts. Its
+ * approval means "let the agent run with its granted tools"; the row's
+ * parameters are hints, and every tool call still passes ToolExecutor's grants,
+ * mode denial, prompt-guard and idempotency. Any other approval row names one
+ * tool call with exact parameters, which the planner does not have to
+ * reproduce, so it must not unlock an open-ended agent run: the re-entry stays
+ * `approval_required`, as before.
  */
 export function isApprovalSatisfiedByReviewer(input: {
     policyOutcome: string;
     approvedTaskActionId?: string | null;
+    approvedExplicitManagerRequest?: boolean;
 }): boolean {
     return input.policyOutcome === "approval_required"
+        && input.approvedExplicitManagerRequest === true
         && typeof input.approvedTaskActionId === "string"
         && input.approvedTaskActionId.length > 0;
 }

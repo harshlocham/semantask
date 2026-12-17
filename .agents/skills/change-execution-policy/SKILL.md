@@ -62,9 +62,11 @@ side effects under `suggest_only`.
    - Ingress skip: only a not-yet-approved `explicitManagerRequest` skips
      suggest_only ingress fail-closed, to reach approval. An approved re-entry
      (`humanApprovedExecution`) is stopped at ingress under suggest_only.
-   - A reviewer's approval (`approvedTaskActionId`, set only by
+   - A reviewer's approval of an explicit manager request (`approvedTaskActionId`
+     plus `approvedExplicitManagerRequest`, both set only by
      `processTaskExecutionApproved`) satisfies `approval_required`, including the
-     `require_approval` cap — never `blocked`.
+     `require_approval` cap — never `blocked`. Other approval rows name one tool
+     call with exact parameters and do not unlock an agent run.
 
 3. **Trace relationships**
    - Policy decision outcomes: `auto_execute` | `approval_required` | `blocked`.

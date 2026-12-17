@@ -385,6 +385,15 @@ export async function getPendingApprovalTaskActionForTask(taskId: string): Promi
  */
 export const EXPLICIT_REQUEST_FLOW_VERSION = 2;
 
+/** Request states that count as in flight; see getInFlightExplicitRequestTaskAction. */
+const IN_FLIGHT_EXPLICIT_REQUEST_STATES = [
+    { executionState: "approval_pending" },
+    {
+        executionState: "requested",
+        "patch.after.explicitRequestFlowVersion": EXPLICIT_REQUEST_FLOW_VERSION,
+    },
+];
+
 /**
  * Find an in-flight explicit manager request: one the worker has not picked up
  * yet (`requested`), or one awaiting a reviewer (`approval_pending`).
@@ -396,26 +405,26 @@ export async function getInFlightExplicitRequestTaskAction(
     return TaskActionModel.findOne({
         taskId: toObjectId(taskId),
         "patch.after.explicitManagerRequest": true,
-        $or: [
-            { executionState: "approval_pending" },
-            {
-                executionState: "requested",
-                "patch.after.explicitRequestFlowVersion": EXPLICIT_REQUEST_FLOW_VERSION,
-            },
-        ],
+        $or: IN_FLIGHT_EXPLICIT_REQUEST_STATES,
     })
         .sort({ createdAt: -1 })
         .exec();
 }
 
-/** Most recent explicit manager request row for a task, in any state. */
-export async function getLatestExplicitRequestTaskAction(
+/**
+ * Most recent explicit manager request row that is no longer in flight. A new
+ * request's idempotency key is derived from it, so the key stays the same
+ * while any request is in flight: concurrent requests collide on it instead
+ * of each seeing the other's row as the latest and both being created.
+ */
+export async function getLatestSettledExplicitRequestTaskAction(
     taskId: string
 ): Promise<ITaskAction | null> {
     await connectToDatabase();
     return TaskActionModel.findOne({
         taskId: toObjectId(taskId),
         "patch.after.explicitManagerRequest": true,
+        $nor: IN_FLIGHT_EXPLICIT_REQUEST_STATES,
     })
         .sort({ createdAt: -1, _id: -1 })
         .exec();

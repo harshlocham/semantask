@@ -24,6 +24,7 @@ jest.mock("@semantask/db/models/Conversation", () => ({ Conversation: {} }));
 import {
     EXPLICIT_REQUEST_FLOW_VERSION,
     getInFlightExplicitRequestTaskAction,
+    getLatestSettledExplicitRequestTaskAction,
     promoteExplicitRequestToApprovalPending,
     settleExplicitRequest,
 } from "../repositories/task.repo";
@@ -52,6 +53,21 @@ describe("explicit request rows", () => {
                 "patch.after.explicitRequestFlowVersion": EXPLICIT_REQUEST_FLOW_VERSION,
             },
         ]);
+    });
+
+    it("derives a request generation only from rows no longer in flight", async () => {
+        findOne.mockReturnValue(sorted(null));
+
+        await getInFlightExplicitRequestTaskAction(taskId);
+        await getLatestSettledExplicitRequestTaskAction(taskId);
+
+        // While a request is in flight the settled row, and so the next
+        // request's idempotency key, cannot change: concurrent requests
+        // collide instead of chaining off each other's rows.
+        const [inFlightFilter] = findOne.mock.calls[0] as [any];
+        const [settledFilter] = findOne.mock.calls[1] as [any];
+        expect(settledFilter["patch.after.explicitManagerRequest"]).toBe(true);
+        expect(settledFilter.$nor).toEqual(inFlightFilter.$or);
     });
 
     it("promotes a requested row to approval_pending, keeping its explicit marker", async () => {

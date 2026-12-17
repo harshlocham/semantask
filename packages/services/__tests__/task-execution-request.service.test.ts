@@ -22,14 +22,14 @@ jest.mock("../organization-policy.service", () => ({
 
 const createTaskAction = jest.fn<any>();
 const getInFlightExplicitRequestTaskAction = jest.fn<any>();
-const getLatestExplicitRequestTaskAction = jest.fn<any>();
+const getLatestSettledExplicitRequestTaskAction = jest.fn<any>();
 jest.mock("../repositories/task.repo", () => ({
     EXPLICIT_REQUEST_FLOW_VERSION: 2,
     buildTaskActionIdempotencyKey: (taskId: string, actionType: string, sourceId?: string | null) =>
         [taskId, actionType, sourceId ?? ""].join("::"),
     createTaskAction: (...args: unknown[]) => createTaskAction(...args),
     getInFlightExplicitRequestTaskAction: (...args: unknown[]) => getInFlightExplicitRequestTaskAction(...args),
-    getLatestExplicitRequestTaskAction: (...args: unknown[]) => getLatestExplicitRequestTaskAction(...args),
+    getLatestSettledExplicitRequestTaskAction: (...args: unknown[]) => getLatestSettledExplicitRequestTaskAction(...args),
 }));
 
 const enqueueTaskExecutionRequested = jest.fn<any>();
@@ -60,7 +60,7 @@ beforeEach(() => {
     jest.clearAllMocks();
     taskFindById.mockReturnValue(exec(task));
     getInFlightExplicitRequestTaskAction.mockResolvedValue(null);
-    getLatestExplicitRequestTaskAction.mockResolvedValue(null);
+    getLatestSettledExplicitRequestTaskAction.mockResolvedValue(null);
     enqueueTaskExecutionRequested.mockResolvedValue({ enqueued: true, blocked: false });
 });
 
@@ -86,7 +86,7 @@ describe("requestTaskExecution", () => {
 
     it("lets the same manager request again once the previous request settled", async () => {
         const previous = actionRow();
-        getLatestExplicitRequestTaskAction.mockResolvedValue({ ...previous, executionState: "blocked" });
+        getLatestSettledExplicitRequestTaskAction.mockResolvedValue({ ...previous, executionState: "blocked" });
         const next = actionRow();
         createTaskAction.mockResolvedValue(next);
 

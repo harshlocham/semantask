@@ -262,6 +262,11 @@ type NormalizedTaskExecutionRequestedPayload = Omit<TaskExecutionRequestedPayloa
      * payload: the approved TaskAction this run re-enters with.
      */
     approvedTaskActionId?: string;
+    /**
+     * Set only by processTaskExecutionApproved, from the approved row's
+     * `patch.after.explicitManagerRequest`; see isApprovalSatisfiedByReviewer.
+     */
+    approvedExplicitManagerRequest?: boolean;
 };
 
 function wait(ms: number) {
@@ -523,6 +528,20 @@ async function emitTaskUpdatedSnapshot(task: {
     };
 
     await emitInternal("/internal/task-updated", conversationId, taskUpdatedPayload);
+}
+
+/**
+ * Push the persisted task after a policy block. The blocked execution update
+ * alone leaves live clients at status "partial"; the snapshot carries the
+ * lifecycleState ("failed") the shadow FSM just wrote, so actions such as
+ * Cancel update without a reload.
+ */
+async function emitBlockedTaskSnapshot(taskId: string, conversationId: string): Promise<void> {
+    const task = await TaskModel.findById(taskId);
+    if (!task) {
+        return;
+    }
+    await emitTaskUpdatedSnapshot(task, conversationId);
 }
 
 function provisionalRunId(taskId: string): string {
@@ -796,6 +815,7 @@ async function processTaskExecutionRequested(payload: NormalizedTaskExecutionReq
                 },
             },
         });
+        await emitBlockedTaskSnapshot(payload.taskId, payload.conversationId);
         taskExecutionCounter.inc({ outcome: "blocked" });
         return;
     }
@@ -934,6 +954,7 @@ async function processTaskExecutionRequested(payload: NormalizedTaskExecutionReq
     const approvalSatisfiedByReviewer = isApprovalSatisfiedByReviewer({
         policyOutcome: policyDecision.outcome,
         approvedTaskActionId: payload.approvedTaskActionId,
+        approvedExplicitManagerRequest: payload.approvedExplicitManagerRequest,
     });
     if (approvalSatisfiedByReviewer) {
         logExecution("info", {
@@ -1022,6 +1043,7 @@ async function processTaskExecutionRequested(payload: NormalizedTaskExecutionReq
                 },
             },
         });
+        await emitBlockedTaskSnapshot(payload.taskId, payload.conversationId);
         taskExecutionCounter.inc({ outcome: "blocked" });
         return;
     }
@@ -1351,6 +1373,7 @@ async function processTaskExecutionApproved(payload: TaskExecutionApprovedPayloa
         // S2.4: only the explicit manager "Allow AI tools" path may bypass suggest_only after approval.
         ...resolveApprovedReentryFlags(patchAfter),
         approvedTaskActionId: payload.taskActionId,
+        approvedExplicitManagerRequest: patchAfter.explicitManagerRequest === true,
     };
 
     await processTaskExecutionRequested(normalizedPayload);

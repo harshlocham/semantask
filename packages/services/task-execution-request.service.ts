@@ -18,7 +18,7 @@ import {
     createTaskAction,
     EXPLICIT_REQUEST_FLOW_VERSION,
     getInFlightExplicitRequestTaskAction,
-    getLatestExplicitRequestTaskAction,
+    getLatestSettledExplicitRequestTaskAction,
 } from "./repositories/task.repo";
 import { enqueueTaskExecutionRequested } from "./task-execution-enqueue.service";
 
@@ -104,11 +104,13 @@ export async function requestTaskExecution(
         ? task.sourceMessageIds[0].toString()
         : input.taskId;
 
-    // One key per request generation: concurrent requests see the same latest
-    // row and collide (the loser returns the winner as alreadyPending), while a
-    // request made after the previous one settled gets a fresh key.
-    const latestRequest = await getLatestExplicitRequestTaskAction(input.taskId);
-    const requestGeneration = latestRequest ? `after-${latestRequest._id.toString()}` : "first";
+    // One key per request generation, taken from the last settled request.
+    // It cannot change while a request is in flight, so concurrent requests
+    // get the same key and collide (the loser returns the winner as
+    // alreadyPending). A request made after the previous one settled gets a
+    // fresh key.
+    const lastSettledRequest = await getLatestSettledExplicitRequestTaskAction(input.taskId);
+    const requestGeneration = lastSettledRequest ? `after-${lastSettledRequest._id.toString()}` : "first";
 
     let taskAction: ITaskAction;
     try {

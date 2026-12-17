@@ -82,22 +82,32 @@ test("approval key is stable per delivery and unique per clarification resume", 
 });
 
 test("a reviewer's approval satisfies approval_required only", () => {
+    const approved = { approvedTaskActionId: "action-1", approvedExplicitManagerRequest: true };
+    assert.equal(isApprovalSatisfiedByReviewer({ policyOutcome: "approval_required", ...approved }), true);
+    assert.equal(isApprovalSatisfiedByReviewer({ policyOutcome: "blocked", ...approved }), false);
+    assert.equal(isApprovalSatisfiedByReviewer({ policyOutcome: "auto_execute", ...approved }), false);
+});
+
+test("only an approved explicit manager request satisfies approval_required", () => {
+    // A tool-specific approval names exact parameters the planner need not
+    // reproduce, so it must not unlock an open-ended agent run.
     assert.equal(
         isApprovalSatisfiedByReviewer({ policyOutcome: "approval_required", approvedTaskActionId: "action-1" }),
-        true
-    );
-    assert.equal(
-        isApprovalSatisfiedByReviewer({ policyOutcome: "blocked", approvedTaskActionId: "action-1" }),
         false
     );
     assert.equal(
-        isApprovalSatisfiedByReviewer({ policyOutcome: "auto_execute", approvedTaskActionId: "action-1" }),
+        isApprovalSatisfiedByReviewer({
+            policyOutcome: "approval_required",
+            approvedTaskActionId: "action-1",
+            approvedExplicitManagerRequest: false,
+        }),
         false
     );
 });
 
 test("without a recorded approval, approval_required still requires one", () => {
-    assert.equal(isApprovalSatisfiedByReviewer({ policyOutcome: "approval_required" }), false);
-    assert.equal(isApprovalSatisfiedByReviewer({ policyOutcome: "approval_required", approvedTaskActionId: "" }), false);
-    assert.equal(isApprovalSatisfiedByReviewer({ policyOutcome: "approval_required", approvedTaskActionId: null }), false);
+    const explicit = { approvedExplicitManagerRequest: true };
+    assert.equal(isApprovalSatisfiedByReviewer({ policyOutcome: "approval_required", ...explicit }), false);
+    assert.equal(isApprovalSatisfiedByReviewer({ policyOutcome: "approval_required", approvedTaskActionId: "", ...explicit }), false);
+    assert.equal(isApprovalSatisfiedByReviewer({ policyOutcome: "approval_required", approvedTaskActionId: null, ...explicit }), false);
 });
