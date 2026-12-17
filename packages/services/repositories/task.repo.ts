@@ -412,22 +412,21 @@ export async function getInFlightExplicitRequestTaskAction(
 }
 
 /**
- * Most recent explicit manager request row that is no longer in flight. A new
- * request's idempotency key is derived from it, so the key stays the same
- * while any request is in flight: concurrent requests collide on it instead
- * of each seeing the other's row as the latest and both being created.
+ * Number of explicit manager request rows that are no longer in flight; a new
+ * request's idempotency key is derived from it. Settled rows never return to
+ * an in-flight state and TaskActions are not deleted, so the count only grows:
+ * it stays fixed while a request is in flight (concurrent requests collide on
+ * one key) and moves on once that request settles. Unlike "latest settled
+ * row", it does not depend on createdAt or ObjectId order, which clock skew
+ * between instances can reverse.
  */
-export async function getLatestSettledExplicitRequestTaskAction(
-    taskId: string
-): Promise<ITaskAction | null> {
+export async function countSettledExplicitRequestTaskActions(taskId: string): Promise<number> {
     await connectToDatabase();
-    return TaskActionModel.findOne({
+    return TaskActionModel.countDocuments({
         taskId: toObjectId(taskId),
         "patch.after.explicitManagerRequest": true,
         $nor: IN_FLIGHT_EXPLICIT_REQUEST_STATES,
-    })
-        .sort({ createdAt: -1, _id: -1 })
-        .exec();
+    }).exec();
 }
 
 function explicitRequestFilter(taskActionId: string, taskId: string) {

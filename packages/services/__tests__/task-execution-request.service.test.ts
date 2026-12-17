@@ -22,14 +22,14 @@ jest.mock("../organization-policy.service", () => ({
 
 const createTaskAction = jest.fn<any>();
 const getInFlightExplicitRequestTaskAction = jest.fn<any>();
-const getLatestSettledExplicitRequestTaskAction = jest.fn<any>();
+const countSettledExplicitRequestTaskActions = jest.fn<any>();
 jest.mock("../repositories/task.repo", () => ({
     EXPLICIT_REQUEST_FLOW_VERSION: 2,
     buildTaskActionIdempotencyKey: (taskId: string, actionType: string, sourceId?: string | null) =>
         [taskId, actionType, sourceId ?? ""].join("::"),
     createTaskAction: (...args: unknown[]) => createTaskAction(...args),
     getInFlightExplicitRequestTaskAction: (...args: unknown[]) => getInFlightExplicitRequestTaskAction(...args),
-    getLatestSettledExplicitRequestTaskAction: (...args: unknown[]) => getLatestSettledExplicitRequestTaskAction(...args),
+    countSettledExplicitRequestTaskActions: (...args: unknown[]) => countSettledExplicitRequestTaskActions(...args),
 }));
 
 const enqueueTaskExecutionRequested = jest.fn<any>();
@@ -60,7 +60,7 @@ beforeEach(() => {
     jest.clearAllMocks();
     taskFindById.mockReturnValue(exec(task));
     getInFlightExplicitRequestTaskAction.mockResolvedValue(null);
-    getLatestSettledExplicitRequestTaskAction.mockResolvedValue(null);
+    countSettledExplicitRequestTaskActions.mockResolvedValue(0);
     enqueueTaskExecutionRequested.mockResolvedValue({ enqueued: true, blocked: false });
 });
 
@@ -75,7 +75,7 @@ describe("requestTaskExecution", () => {
         const [created] = createTaskAction.mock.calls[0] as [any];
         expect(created.executionState).toBe("requested");
         expect(created.patch.after).toMatchObject({ explicitManagerRequest: true, explicitRequestFlowVersion: 2 });
-        expect(created.idempotencyKey).toBe(`${taskId}::requested:none::explicit-first`);
+        expect(created.idempotencyKey).toBe(`${taskId}::requested:none::explicit-gen-0`);
 
         const [enqueue] = enqueueTaskExecutionRequested.mock.calls[0] as [any];
         expect(enqueue.dedupeKey).toBe(`task.execution.requested:${taskId}:explicit:${row._id.toString()}`);
@@ -85,8 +85,7 @@ describe("requestTaskExecution", () => {
     });
 
     it("lets the same manager request again once the previous request settled", async () => {
-        const previous = actionRow();
-        getLatestSettledExplicitRequestTaskAction.mockResolvedValue({ ...previous, executionState: "blocked" });
+        countSettledExplicitRequestTaskActions.mockResolvedValue(1);
         const next = actionRow();
         createTaskAction.mockResolvedValue(next);
 
@@ -94,7 +93,7 @@ describe("requestTaskExecution", () => {
 
         expect(result.alreadyPending).toBe(false);
         const [created] = createTaskAction.mock.calls[0] as [any];
-        expect(created.idempotencyKey).toBe(`${taskId}::requested:none::explicit-after-${previous._id.toString()}`);
+        expect(created.idempotencyKey).toBe(`${taskId}::requested:none::explicit-gen-1`);
         const [enqueue] = enqueueTaskExecutionRequested.mock.calls[0] as [any];
         expect(enqueue.dedupeKey).toBe(`task.execution.requested:${taskId}:explicit:${next._id.toString()}`);
     });
@@ -118,6 +117,32 @@ describe("requestTaskExecution", () => {
         const result = await requestTaskExecution({ taskId, actorUserId });
 
         expect(result).toEqual({ taskAction: winner, enqueued: false, alreadyPending: true });
+        expect(enqueueTaskExecutionRequested).not.toHaveBeenCalled();
+    });
+
+    it("retries with the next generation when the colliding request already settled", async () => {
+        // The winner took gen-0 and settled before the loser looked for it.
+        countSettledExplicitRequestTaskActions.mockResolvedValueOnce(0).mockResolvedValueOnce(1);
+        const row = actionRow();
+        createTaskAction
+            .mockRejectedValueOnce(Object.assign(new Error("dup"), { code: 11000 }))
+            .mockResolvedValueOnce(row);
+
+        const result = await requestTaskExecution({ taskId, actorUserId });
+
+        expect(result).toMatchObject({ taskAction: row, enqueued: true, alreadyPending: false });
+        const keys = createTaskAction.mock.calls.map(([created]) => (created as any).idempotencyKey);
+        expect(keys).toEqual([
+            `${taskId}::requested:none::explicit-gen-0`,
+            `${taskId}::requested:none::explicit-gen-1`,
+        ]);
+    });
+
+    it("gives up after one retry rather than looping", async () => {
+        createTaskAction.mockRejectedValue(Object.assign(new Error("dup"), { code: 11000 }));
+
+        await expect(requestTaskExecution({ taskId, actorUserId })).rejects.toThrow("dup");
+        expect(createTaskAction).toHaveBeenCalledTimes(2);
         expect(enqueueTaskExecutionRequested).not.toHaveBeenCalled();
     });
 });

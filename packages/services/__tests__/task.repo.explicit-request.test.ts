@@ -6,12 +6,14 @@ jest.mock("@semantask/db", () => ({
 }));
 
 const findOne = jest.fn<any>();
+const countDocuments = jest.fn<any>();
 const findOneAndUpdate = jest.fn<any>();
 const updateOne = jest.fn<any>();
 jest.mock("@semantask/db/models/TaskAction", () => ({
     __esModule: true,
     default: {
         findOne: (...args: unknown[]) => findOne(...args),
+        countDocuments: (...args: unknown[]) => countDocuments(...args),
         findOneAndUpdate: (...args: unknown[]) => findOneAndUpdate(...args),
         updateOne: (...args: unknown[]) => updateOne(...args),
     },
@@ -24,7 +26,7 @@ jest.mock("@semantask/db/models/Conversation", () => ({ Conversation: {} }));
 import {
     EXPLICIT_REQUEST_FLOW_VERSION,
     getInFlightExplicitRequestTaskAction,
-    getLatestSettledExplicitRequestTaskAction,
+    countSettledExplicitRequestTaskActions,
     promoteExplicitRequestToApprovalPending,
     settleExplicitRequest,
 } from "../repositories/task.repo";
@@ -55,17 +57,19 @@ describe("explicit request rows", () => {
         ]);
     });
 
-    it("derives a request generation only from rows no longer in flight", async () => {
+    it("derives a request generation by counting rows no longer in flight", async () => {
         findOne.mockReturnValue(sorted(null));
+        countDocuments.mockReturnValue(exec(3));
 
         await getInFlightExplicitRequestTaskAction(taskId);
-        await getLatestSettledExplicitRequestTaskAction(taskId);
+        const generation = await countSettledExplicitRequestTaskActions(taskId);
 
-        // While a request is in flight the settled row, and so the next
-        // request's idempotency key, cannot change: concurrent requests
-        // collide instead of chaining off each other's rows.
+        // A count, not "latest settled row": it cannot change while a request
+        // is in flight, so concurrent requests collide, and it does not depend
+        // on createdAt or ObjectId order, which clock skew can reverse.
+        expect(generation).toBe(3);
         const [inFlightFilter] = findOne.mock.calls[0] as [any];
-        const [settledFilter] = findOne.mock.calls[1] as [any];
+        const [settledFilter] = countDocuments.mock.calls[0] as [any];
         expect(settledFilter["patch.after.explicitManagerRequest"]).toBe(true);
         expect(settledFilter.$nor).toEqual(inFlightFilter.$or);
     });
