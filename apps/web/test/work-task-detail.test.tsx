@@ -9,6 +9,7 @@ import type { TaskRecord } from "@semantask/types";
 const getTask = jest.fn();
 const requestTaskExecutionApi = jest.fn();
 const authenticatedFetch = jest.fn();
+const answerTaskClarificationApi = jest.fn();
 
 class ApiHttpError extends Error {
     status: number;
@@ -24,6 +25,7 @@ jest.mock("@/lib/utils/api", () => ({
     getTask: (...args: unknown[]) => getTask(...args),
     requestTaskExecutionApi: (...args: unknown[]) => requestTaskExecutionApi(...args),
     authenticatedFetch: (...args: unknown[]) => authenticatedFetch(...args),
+    answerTaskClarificationApi: (...args: unknown[]) => answerTaskClarificationApi(...args),
 }));
 
 import { WorkTaskDetailView } from "@/components/work/work-task-detail";
@@ -95,6 +97,7 @@ describe("WorkTaskDetailView", () => {
         getTask.mockReset();
         requestTaskExecutionApi.mockReset();
         authenticatedFetch.mockReset();
+        answerTaskClarificationApi.mockReset();
     });
 
     it("renders owner, derived status, source, and timeline", async () => {
@@ -146,5 +149,66 @@ describe("WorkTaskDetailView", () => {
                 reason: "Retry failed execution.",
             });
         });
+    });
+
+    it("shows the agent's question and sends the answer", async () => {
+        const paused = buildTask({
+            status: "waiting_for_input",
+            lifecycleState: "paused",
+            coordinationStatus: "OPEN",
+            executionActions: [],
+            clarification: {
+                question: "Who should receive the email?",
+                reply: null,
+                stepId: null,
+                askedAt: "2026-12-17T09:00:00.000Z",
+                answeredAt: null,
+                answeredBy: null,
+            },
+        });
+        getTask.mockResolvedValueOnce(paused).mockResolvedValue(buildTask({ status: "executing", executionActions: [] }));
+        answerTaskClarificationApi.mockResolvedValue({ enqueued: true });
+
+        render(<WorkTaskDetailView taskId="task-1" />);
+
+        expect(await screen.findByTestId("work-task-clarification-question")).toHaveTextContent(
+            "Who should receive the email?"
+        );
+        const submit = screen.getByTestId("work-task-clarification-submit");
+        expect(submit).toBeDisabled();
+
+        fireEvent.change(screen.getByTestId("work-task-clarification-input"), {
+            target: { value: "  ops@chatapp.dev " },
+        });
+        fireEvent.click(submit);
+
+        await waitFor(() => {
+            expect(answerTaskClarificationApi).toHaveBeenCalledWith("task-1", "ops@chatapp.dev");
+        });
+        await waitFor(() => {
+            expect(screen.queryByTestId("work-task-clarification")).not.toBeInTheDocument();
+        });
+    });
+
+    it("hides the answer form once a reply is stored", async () => {
+        getTask.mockResolvedValue(
+            buildTask({
+                status: "waiting_for_input",
+                executionActions: [],
+                clarification: {
+                    question: "Who should receive the email?",
+                    reply: "ops@chatapp.dev",
+                    stepId: null,
+                    askedAt: "2026-12-17T09:00:00.000Z",
+                    answeredAt: "2026-12-17T09:05:00.000Z",
+                    answeredBy: "user-1",
+                },
+            })
+        );
+
+        render(<WorkTaskDetailView taskId="task-1" />);
+
+        expect(await screen.findByTestId("work-task-detail")).toBeInTheDocument();
+        expect(screen.queryByTestId("work-task-clarification")).not.toBeInTheDocument();
     });
 });

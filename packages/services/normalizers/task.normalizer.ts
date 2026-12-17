@@ -72,6 +72,19 @@ export function normalizeTask(doc: ITask): TaskRecord {
         ...(doc.lifecycleState ? { lifecycleState: doc.lifecycleState } : {}),
         ...(doc.cancelRequestedAt ? { cancelRequestedAt: new Date(doc.cancelRequestedAt).toISOString() } : {}),
         ...(typeof doc.cancelReason === "string" ? { cancelReason: doc.cancelReason } : {}),
+        ...(typeof doc.pausedReason === "string" ? { pausedReason: doc.pausedReason } : {}),
+        ...(doc.clarification?.question
+            ? {
+                clarification: {
+                    question: doc.clarification.question,
+                    reply: doc.clarification.reply ?? null,
+                    stepId: doc.clarification.stepId ?? null,
+                    askedAt: doc.clarification.askedAt ? new Date(doc.clarification.askedAt).toISOString() : null,
+                    answeredAt: doc.clarification.answeredAt ? new Date(doc.clarification.answeredAt).toISOString() : null,
+                    answeredBy: doc.clarification.answeredBy ? doc.clarification.answeredBy.toString() : null,
+                },
+            }
+            : {}),
         version: doc.version,
         closedAt: doc.closedAt ? new Date(doc.closedAt).toISOString() : null,
         archivedAt: doc.archivedAt ? new Date(doc.archivedAt).toISOString() : null,

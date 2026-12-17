@@ -5,10 +5,17 @@ import Link from "next/link";
 import { MessageSquareText } from "lucide-react";
 import type { TaskActionRecord, TaskRecord } from "@semantask/types";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { UserChip } from "@/components/people/user-chip";
 import { PriorityBadge } from "@/components/work-suggestions/priority-badge";
 import { boardTaskHref, conversationMessageHref } from "@/lib/work-links";
-import { ApiHttpError, authenticatedFetch, getTask, requestTaskExecutionApi } from "@/lib/utils/api";
+import {
+    answerTaskClarificationApi,
+    ApiHttpError,
+    authenticatedFetch,
+    getTask,
+    requestTaskExecutionApi,
+} from "@/lib/utils/api";
 import { cn } from "@/lib/utils/utils";
 
 const BOARD_ORDER = ["todo", "doing", "done"] as const;
@@ -78,6 +85,7 @@ export function WorkTaskDetailView({ taskId }: { taskId: string }) {
     const [error, setError] = useState<string | null>(null);
     const [errorStatus, setErrorStatus] = useState<number | null>(null);
     const [acting, setActing] = useState(false);
+    const [clarificationReply, setClarificationReply] = useState("");
 
     async function load() {
         setLoading(true);
@@ -108,6 +116,9 @@ export function WorkTaskDetailView({ taskId }: { taskId: string }) {
         .filter((action) => action.executionState)
         .at(-1);
     const failed = latestExecution?.executionState === "failed";
+    const pendingQuestion = task?.status === "waiting_for_input" && task.clarification && !task.clarification.reply
+        ? task.clarification.question
+        : null;
     const canCancel = Boolean(
         task && !task.cancelRequestedAt && task.coordinationStatus !== "COMPLETED" && task.coordinationStatus !== "CANCELLED"
     );
@@ -136,6 +147,22 @@ export function WorkTaskDetailView({ taskId }: { taskId: string }) {
             await load();
         } catch (retryError) {
             setError(retryError instanceof Error ? retryError.message : "Retry failed");
+        } finally {
+            setActing(false);
+        }
+    }
+
+    async function answerClarification(event: React.FormEvent<HTMLFormElement>) {
+        event.preventDefault();
+        const reply = clarificationReply.trim();
+        if (!task || !reply) return;
+        setActing(true);
+        try {
+            await answerTaskClarificationApi(task._id, reply);
+            setClarificationReply("");
+            await load();
+        } catch (answerError) {
+            setError(answerError instanceof Error ? answerError.message : "Could not send reply");
         } finally {
             setActing(false);
         }
@@ -295,6 +322,36 @@ export function WorkTaskDetailView({ taskId }: { taskId: string }) {
                         ) : (
                             <p className="mt-2 text-xs text-muted-foreground">No tool has been requested for this task.</p>
                         )}
+                        {pendingQuestion ? (
+                            <form
+                                className="mt-2 space-y-2 border-t border-border pt-2"
+                                onSubmit={(event) => void answerClarification(event)}
+                                data-testid="work-task-clarification"
+                            >
+                                <p className="text-xs text-muted-foreground">The agent needs an answer to continue:</p>
+                                <p className="whitespace-pre-wrap text-sm text-foreground" data-testid="work-task-clarification-question">
+                                    {pendingQuestion}
+                                </p>
+                                <Input
+                                    aria-label="Your answer"
+                                    value={clarificationReply}
+                                    onChange={(event) => setClarificationReply(event.target.value)}
+                                    maxLength={2000}
+                                    disabled={acting}
+                                    className="h-8 text-sm"
+                                    data-testid="work-task-clarification-input"
+                                />
+                                <Button
+                                    type="submit"
+                                    size="sm"
+                                    className="h-8 w-full"
+                                    disabled={acting || clarificationReply.trim().length === 0}
+                                    data-testid="work-task-clarification-submit"
+                                >
+                                    Send answer
+                                </Button>
+                            </form>
+                        ) : null}
                         {task.coordinationStatus === "AWAITING_APPROVAL" || latestExecution?.executionState === "approval_pending" ? (
                             <Button asChild size="sm" className="mt-3 h-8 w-full">
                                 <Link href="/inbox/approvals">Review action</Link>

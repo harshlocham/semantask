@@ -13,6 +13,22 @@ export type TaskLifecycleState =
     | "completed"
     | "failed";
 
+/**
+ * The agent's latest mid-run question and, once answered, the reply. Persisted
+ * so the reply survives approval round trips, retries, and lease handoffs.
+ * `pendingResolution` holds worker-side state (e.g. ambiguous contact options).
+ */
+export interface ITaskClarification {
+    question: string;
+    reply?: string | null;
+    stepId?: string | null;
+    pendingResolution?: Record<string, unknown> | null;
+    askedAt?: Date | null;
+    answeredAt?: Date | null;
+    answeredBy?: mongoose.Types.ObjectId | null;
+    resumedAt?: Date | null;
+}
+
 export type TaskPriority = "low" | "medium" | "high" | "urgent";
 
 export const BOARD_STATUSES = ["todo", "doing", "done"] as const;
@@ -74,6 +90,7 @@ export interface ITask {
     }>;
     blockedReason?: string | null;
     pausedReason?: string | null;
+    clarification?: ITaskClarification | null;
     progress: number;
     checkpoints: Array<{
         step: string;
@@ -204,6 +221,22 @@ const TaskSchema = new Schema<ITask>(
         },
         blockedReason: { type: String, trim: true, maxlength: 2000, default: null },
         pausedReason: { type: String, trim: true, maxlength: 2000, default: null },
+        clarification: {
+            type: new Schema<ITaskClarification>(
+                {
+                    question: { type: String, trim: true, maxlength: 2000, required: true },
+                    reply: { type: String, trim: true, maxlength: 2000, default: null },
+                    stepId: { type: String, trim: true, maxlength: 80, default: null },
+                    pendingResolution: { type: Schema.Types.Mixed, default: null },
+                    askedAt: { type: Date, default: null },
+                    answeredAt: { type: Date, default: null },
+                    answeredBy: { type: Schema.Types.ObjectId, ref: "User", default: null },
+                    resumedAt: { type: Date, default: null },
+                },
+                { _id: false }
+            ),
+            default: null,
+        },
         progress: { type: Number, min: 0, max: 100, default: 0 },
         checkpoints: {
             type: [{
