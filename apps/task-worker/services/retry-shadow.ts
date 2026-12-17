@@ -1,3 +1,4 @@
+import type { ClientSession } from "mongoose";
 import TaskModel from "@semantask/db/models/Task";
 import type { ExecutionState, TaskLifecycleState } from "@semantask/types";
 import { deriveLegacyLifecycleState } from "@semantask/types";
@@ -23,6 +24,12 @@ export interface EmitRetryDueShadowStateInput {
     queuedAt: string;
     workerId?: string;
     source?: string;
+    /**
+     * The retry scanner's transaction. Pass it whenever the caller holds one:
+     * the scanner has already written this task inside it, so a write outside
+     * it waits on the transaction's lock until MongoDB aborts the transaction.
+     */
+    session?: ClientSession;
 }
 
 /** Applies `RETRY_DUE` to the task shadow FSM. Always on in the authoritative FSM stage. */
@@ -31,7 +38,7 @@ export async function emitRetryDueShadowState(input: EmitRetryDueShadowStateInpu
         return false;
     }
 
-    const task = await TaskModel.findById(input.taskId);
+    const task = await TaskModel.findById(input.taskId).session(input.session ?? null);
     if (!task) {
         return false;
     }
@@ -72,8 +79,13 @@ export async function emitRetryDueShadowState(input: EmitRetryDueShadowStateInpu
     task.lifecycleState = projectedLifecycle;
 
     try {
-        await task.save();
+        await task.save(input.session ? { session: input.session } : undefined);
     } catch (error) {
+        // Inside a transaction the failed write has already aborted it, so
+        // surface the error rather than let the caller try to commit.
+        if (input.session) {
+            throw error;
+        }
         logExecution("warn", {
             event: "execution.fsm_shadow.persist_failed",
             workerId: input.workerId,
