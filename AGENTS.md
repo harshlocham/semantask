@@ -83,11 +83,14 @@ Breaking any of these is a product or correctness bug, not a style preference.
    - **Worker ingress**: `processTaskExecutionRequested`
      (`apps/task-worker/index.ts`) fail-closes on leaked events.
    - **Tool time**: `ToolExecutor` denies with `EXECUTION_MODE_DENIED`.
-2. **Only two flags may bypass the suggest_only ingress guard**:
-   `explicitManagerRequest` and `humanApprovedExecution`
-   (`apps/task-worker/services/suggest-only-execution-gate.ts`).
-   `needsApproval` alone must **never** bypass it. Accepting a suggestion must
-   never enqueue execution (`isAcceptCreatesExecutionEnabled()` returns `false`).
+2. **Only a not-yet-approved explicit manager request skips the suggest_only
+   ingress guard** (`explicitManagerRequest`), and only to reach the approval
+   step (`apps/task-worker/services/suggest-only-execution-gate.ts`). Its
+   approved re-entry (`humanApprovedExecution`) is stopped at ingress under
+   suggest_only, since `ToolExecutor` denies every tool there; nothing bypasses
+   the mode denial. `needsApproval` alone must **never** skip the guard.
+   Accepting a suggestion must never enqueue execution
+   (`isAcceptCreatesExecutionEnabled()` returns `false`).
 3. **Execution policy runs before side effects.** `evaluateExecutionPolicy`
    (`apps/task-worker/services/execution-policy.ts`) returns
    `auto_execute | approval_required | blocked` with explainable `reasons`.
@@ -270,6 +273,7 @@ Invariant → pinning test map:
 | Invariant | Test |
 |---|---|
 | suggest_only bypasses are narrow | `apps/task-worker/tests/suggest-only-execution-gate.test.ts` |
+| approval re-entry: explicit marker, suggest_only stop, approval satisfies require_approval | `apps/task-worker/tests/approval-pending-action.test.ts` |
 | mode gate + thresholds | `apps/task-worker/tests/execution-policy.test.ts` |
 | enqueue refuses under suggest_only | `packages/services/__tests__/task-execution-enqueue.service.test.ts` |
 | ingress stays suggest-first | `packages/services/__tests__/task-intelligence.suggest-only.test.ts` |

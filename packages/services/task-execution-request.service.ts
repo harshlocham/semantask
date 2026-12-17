@@ -16,7 +16,9 @@ import {
 import {
     buildTaskActionIdempotencyKey,
     createTaskAction,
+    EXPLICIT_REQUEST_FLOW_VERSION,
     getInFlightExplicitRequestTaskAction,
+    getLatestExplicitRequestTaskAction,
 } from "./repositories/task.repo";
 import { enqueueTaskExecutionRequested } from "./task-execution-enqueue.service";
 
@@ -102,6 +104,12 @@ export async function requestTaskExecution(
         ? task.sourceMessageIds[0].toString()
         : input.taskId;
 
+    // One key per request generation: concurrent requests see the same latest
+    // row and collide (the loser returns the winner as alreadyPending), while a
+    // request made after the previous one settled gets a fresh key.
+    const latestRequest = await getLatestExplicitRequestTaskAction(input.taskId);
+    const requestGeneration = latestRequest ? `after-${latestRequest._id.toString()}` : "first";
+
     let taskAction: ITaskAction;
     try {
         taskAction = await createTaskAction({
@@ -123,6 +131,7 @@ export async function requestTaskExecution(
                     toolName: "none",
                     source: "explicit-manager-request",
                     explicitManagerRequest: true,
+                    explicitRequestFlowVersion: EXPLICIT_REQUEST_FLOW_VERSION,
                     needsApproval: true,
                 },
             },
@@ -130,7 +139,7 @@ export async function requestTaskExecution(
             idempotencyKey: buildTaskActionIdempotencyKey(
                 input.taskId,
                 "requested:none",
-                `explicit-${input.actorUserId}`
+                `explicit-${requestGeneration}`
             ),
         });
     } catch (error) {
@@ -149,7 +158,7 @@ export async function requestTaskExecution(
     }
 
     const enqueueResult = await enqueueTaskExecutionRequested({
-        dedupeKey: `task.execution.requested:${input.taskId}:explicit:${input.actorUserId}`,
+        dedupeKey: `task.execution.requested:${input.taskId}:explicit:${taskAction._id.toString()}`,
         executionMode,
         explicitManagerRequest: true,
         payload: {
@@ -163,6 +172,9 @@ export async function requestTaskExecution(
             confidence: 1,
             needsApproval: true,
             explicitManagerRequest: true,
+            // The worker settles this row: promoted to approval_pending, or
+            // moved to approved/blocked when policy decides without a reviewer.
+            requestTaskActionId: taskAction._id.toString(),
         },
     });
 

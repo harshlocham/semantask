@@ -90,8 +90,8 @@ assumptions.
    - Classify the failure layer: ingress classification, policy/mode gate,
      approval pending, lease contention, agent decision, tool grant, adapter,
      verification, retry/DLQ, or bridge emit.
-   - Call out P0 if tools run under effective `suggest_only` without the
-     explicit manager / human-approved bypass path.
+   - Call out P0 if tools run under effective `suggest_only` at all: no path,
+     including an approved explicit request, may run tools there.
 
 6. **Validate**
    - Cite file + symbol for each hop on the critical path.

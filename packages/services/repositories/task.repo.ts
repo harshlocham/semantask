@@ -379,8 +379,15 @@ export async function getPendingApprovalTaskActionForTask(taskId: string): Promi
 }
 
 /**
- * Find an in-flight explicit manager request action that has not yet reached
- * approval_pending (worker may still be processing `requested`).
+ * Marker on explicit request rows the worker settles. Rows written before the
+ * worker settled them stay `requested` forever, so only marked rows count as
+ * in flight while `requested`.
+ */
+export const EXPLICIT_REQUEST_FLOW_VERSION = 2;
+
+/**
+ * Find an in-flight explicit manager request: one the worker has not picked up
+ * yet (`requested`), or one awaiting a reviewer (`approval_pending`).
  */
 export async function getInFlightExplicitRequestTaskAction(
     taskId: string
@@ -388,11 +395,98 @@ export async function getInFlightExplicitRequestTaskAction(
     await connectToDatabase();
     return TaskActionModel.findOne({
         taskId: toObjectId(taskId),
-        executionState: { $in: ["requested", "approval_pending"] },
         "patch.after.explicitManagerRequest": true,
+        $or: [
+            { executionState: "approval_pending" },
+            {
+                executionState: "requested",
+                "patch.after.explicitRequestFlowVersion": EXPLICIT_REQUEST_FLOW_VERSION,
+            },
+        ],
     })
         .sort({ createdAt: -1 })
         .exec();
+}
+
+/** Most recent explicit manager request row for a task, in any state. */
+export async function getLatestExplicitRequestTaskAction(
+    taskId: string
+): Promise<ITaskAction | null> {
+    await connectToDatabase();
+    return TaskActionModel.findOne({
+        taskId: toObjectId(taskId),
+        "patch.after.explicitManagerRequest": true,
+    })
+        .sort({ createdAt: -1, _id: -1 })
+        .exec();
+}
+
+function explicitRequestFilter(taskActionId: string, taskId: string) {
+    return {
+        _id: toObjectId(taskActionId),
+        taskId: toObjectId(taskId),
+        "patch.after.explicitManagerRequest": true,
+    };
+}
+
+/**
+ * Policy requires approval for an explicit request: the request row itself
+ * becomes the row a reviewer approves, so its `explicitManagerRequest` marker
+ * reaches the approval decision. Idempotent under redelivery: returns the row
+ * in whatever state it is already in, or null when there is no such row.
+ */
+export async function promoteExplicitRequestToApprovalPending(input: {
+    taskActionId: string;
+    taskId: string;
+    policyDecision: unknown;
+    reason: string;
+}): Promise<ITaskAction | null> {
+    if (!Types.ObjectId.isValid(input.taskActionId) || !Types.ObjectId.isValid(input.taskId)) {
+        return null;
+    }
+    await connectToDatabase();
+    const filter = explicitRequestFilter(input.taskActionId, input.taskId);
+    const promoted = await TaskActionModel.findOneAndUpdate(
+        { ...filter, executionState: "requested" },
+        {
+            $set: {
+                executionState: "approval_pending",
+                reason: input.reason,
+                "patch.after.status": "approval_pending",
+                "patch.after.policyDecision": input.policyDecision,
+            },
+        },
+        { new: true }
+    ).exec();
+    if (promoted) {
+        return promoted;
+    }
+    return TaskActionModel.findOne(filter).exec();
+}
+
+/**
+ * Policy decided an explicit request without a reviewer: `approved` when it
+ * runs, `blocked` when it is refused. Only moves a row still in `requested`.
+ */
+export async function settleExplicitRequest(input: {
+    taskActionId: string;
+    taskId: string;
+    executionState: "approved" | "blocked";
+    error?: string | null;
+}): Promise<void> {
+    if (!Types.ObjectId.isValid(input.taskActionId) || !Types.ObjectId.isValid(input.taskId)) {
+        return;
+    }
+    await connectToDatabase();
+    await TaskActionModel.updateOne(
+        { ...explicitRequestFilter(input.taskActionId, input.taskId), executionState: "requested" },
+        {
+            $set: {
+                executionState: input.executionState,
+                error: input.error ?? null,
+            },
+        }
+    ).exec();
 }
 
 export async function getPendingApprovalTaskActionsForOrganization(

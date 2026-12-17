@@ -1,0 +1,63 @@
+/**
+ * Pure builders for the `approval_pending` TaskAction the worker writes when
+ * policy requires a reviewer. Kept out of index.ts so the S2.4 marker and the
+ * idempotency key can be pinned by unit tests.
+ */
+
+export type ApprovalPendingInput = {
+    taskId: string;
+    actionType: string;
+    triggerMessageId: string;
+    parameters?: Record<string, unknown>;
+    explicitManagerRequest?: boolean;
+    /** Set when a clarification reply resumes a paused run; unique per answer. */
+    clarificationResumeId?: string;
+};
+
+/**
+ * `patch.after` for a new approval row. Carries `explicitManagerRequest` so the
+ * approval route and `processTaskExecutionApproved` can tell an approved
+ * explicit manager request (which may proceed under suggest_only) from any
+ * other approval (which may not).
+ */
+export function buildApprovalPendingPatchAfter(
+    input: ApprovalPendingInput,
+    confidence: number,
+    policyDecision: unknown
+): Record<string, unknown> {
+    return {
+        actionType: input.actionType,
+        parameters: input.parameters,
+        confidence,
+        needsApproval: true,
+        status: "approval_pending",
+        policyDecision,
+        explicitManagerRequest: input.explicitManagerRequest === true,
+    };
+}
+
+/**
+ * Stable per delivery, so a redelivered event does not create a second row. A
+ * clarification resume reuses the original trigger, so it adds its own suffix;
+ * otherwise its approval row would collide with the first run's and be skipped.
+ */
+export function buildApprovalPendingIdempotencyKey(input: ApprovalPendingInput): string {
+    const base = `${input.taskId}:${input.actionType}:${input.triggerMessageId}:approval_pending`;
+    return input.clarificationResumeId ? `${base}:${input.clarificationResumeId}` : base;
+}
+
+/**
+ * A reviewer already approved this run (`processTaskExecutionApproved`
+ * re-entry). That approval satisfies an `approval_required` outcome, including
+ * the `require_approval` mode cap; without this, the re-entry asks for approval
+ * again and never runs. It never overrides `blocked`, and suggest_only keeps its
+ * own S2.4 rules in suggest-only-execution-gate.ts.
+ */
+export function isApprovalSatisfiedByReviewer(input: {
+    policyOutcome: string;
+    approvedTaskActionId?: string | null;
+}): boolean {
+    return input.policyOutcome === "approval_required"
+        && typeof input.approvedTaskActionId === "string"
+        && input.approvedTaskActionId.length > 0;
+}

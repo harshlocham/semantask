@@ -10,15 +10,26 @@ export type SuggestOnlyExecutionPayloadFlags = {
 };
 
 /**
- * Skip the leaked-ingress fail-closed path only for the explicit manager
- * "Allow AI tools" request (or its human-approved re-entry) — not for generic
+ * Skip the leaked-ingress fail-closed path only for a not-yet-approved explicit
+ * manager request, so it can reach the approval step. Never for generic
  * needsApproval / silent accept leaks.
+ *
+ * An approved re-entry (`humanApprovedExecution`) does not skip: under
+ * suggest_only, ToolExecutor denies every tool, so the run is stopped at
+ * ingress instead of starting an agent loop that cannot act (ADR-005).
  */
 export function shouldSkipSuggestOnlyIngressFailClosed(
     payload: SuggestOnlyExecutionPayloadFlags
 ): boolean {
-    return payload.humanApprovedExecution === true
-        || payload.explicitManagerRequest === true;
+    return payload.explicitManagerRequest === true
+        && payload.humanApprovedExecution !== true;
+}
+
+/** Ingress block under suggest_only for a run a reviewer already approved (not a leak). */
+export function isApprovedReentryUnderSuggestOnly(
+    payload: SuggestOnlyExecutionPayloadFlags
+): boolean {
+    return payload.humanApprovedExecution === true;
 }
 
 export type SuggestOnlyPolicyOverrideInput = {
@@ -30,24 +41,34 @@ export type SuggestOnlyPolicyOverrideInput = {
 };
 
 /**
- * Under suggest_only mode denial:
- * - explicit manager request (not yet human-approved) → force approval_required
- * - humanApprovedExecution after that explicit path → bypass mode denial
- *   (grants/policy still apply elsewhere)
+ * Under suggest_only mode denial, an explicit manager request that has not been
+ * approved yet goes to approval_required instead of a hard block. Nothing
+ * bypasses the mode denial: an approved re-entry is stopped at ingress.
  */
 export function resolveSuggestOnlyPolicyOverride(input: SuggestOnlyPolicyOverrideInput): {
     forceApprovalForExplicit: boolean;
-    bypassSuggestOnlyAfterHumanApproval: boolean;
 } {
     const forceApprovalForExplicit = input.policyOutcome === "blocked"
         && input.modeDeniedBySuggestOnly
         && input.explicitManagerRequest === true
         && input.humanApprovedExecution !== true;
 
-    const bypassSuggestOnlyAfterHumanApproval = input.policyOutcome === "blocked"
-        && input.modeDeniedBySuggestOnly
-        && input.humanApprovedExecution === true
-        && input.explicitManagerRequest === true;
+    return { forceApprovalForExplicit };
+}
 
-    return { forceApprovalForExplicit, bypassSuggestOnlyAfterHumanApproval };
+/**
+ * Flags for the run a reviewer's approval re-enters with, from the approved
+ * row's `patch.after`. `humanApprovedExecution` marks an approved explicit
+ * request; under suggest_only it is stopped at ingress, elsewhere it skips the
+ * forced approval it already went through.
+ */
+export function resolveApprovedReentryFlags(approvalPatchAfter: Record<string, unknown>): {
+    explicitManagerRequest: boolean;
+    humanApprovedExecution: boolean;
+} {
+    const explicitManagerRequest = approvalPatchAfter.explicitManagerRequest === true;
+    return {
+        explicitManagerRequest,
+        humanApprovedExecution: explicitManagerRequest,
+    };
 }

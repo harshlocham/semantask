@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+    isApprovedReentryUnderSuggestOnly,
     resolveSuggestOnlyPolicyOverride,
     shouldSkipSuggestOnlyIngressFailClosed,
 } from "../services/suggest-only-execution-gate.js";
@@ -31,11 +32,21 @@ test("explicit manager request skips ingress fail-closed", () => {
     );
 });
 
-test("human-approved re-entry skips ingress fail-closed", () => {
+test("approved re-entry does not skip ingress fail-closed (tools are denied under suggest_only)", () => {
     assert.equal(
         shouldSkipSuggestOnlyIngressFailClosed({ humanApprovedExecution: true }),
-        true
+        false
     );
+    assert.equal(
+        shouldSkipSuggestOnlyIngressFailClosed({ explicitManagerRequest: true, humanApprovedExecution: true }),
+        false
+    );
+});
+
+test("approved re-entry is reported as an approved block, not a leak", () => {
+    assert.equal(isApprovedReentryUnderSuggestOnly({ explicitManagerRequest: true, humanApprovedExecution: true }), true);
+    assert.equal(isApprovedReentryUnderSuggestOnly({ explicitManagerRequest: true }), false);
+    assert.equal(isApprovedReentryUnderSuggestOnly({ needsApproval: true }), false);
 });
 
 test("suggest_only + explicit → force approval_required (pending)", () => {
@@ -47,7 +58,7 @@ test("suggest_only + explicit → force approval_required (pending)", () => {
         humanApprovedExecution: false,
     });
     assert.equal(result.forceApprovalForExplicit, true);
-    assert.equal(result.bypassSuggestOnlyAfterHumanApproval, false);
+    assert.deepEqual(Object.keys(result), ["forceApprovalForExplicit"]);
 });
 
 test("suggest_only + needsApproval without explicit does not force approval", () => {
@@ -59,7 +70,7 @@ test("suggest_only + needsApproval without explicit does not force approval", ()
         humanApprovedExecution: false,
     });
     assert.equal(result.forceApprovalForExplicit, false);
-    assert.equal(result.bypassSuggestOnlyAfterHumanApproval, false);
+    assert.deepEqual(Object.keys(result), ["forceApprovalForExplicit"]);
 });
 
 test("suggest_only + humanApproved without explicit does not bypass", () => {
@@ -71,10 +82,10 @@ test("suggest_only + humanApproved without explicit does not bypass", () => {
         humanApprovedExecution: true,
     });
     assert.equal(result.forceApprovalForExplicit, false);
-    assert.equal(result.bypassSuggestOnlyAfterHumanApproval, false);
+    assert.deepEqual(Object.keys(result), ["forceApprovalForExplicit"]);
 });
 
-test("suggest_only + explicit + humanApproved → bypass mode denial", () => {
+test("suggest_only + explicit + humanApproved has no mode-denial bypass", () => {
     const result = resolveSuggestOnlyPolicyOverride({
         policyOutcome: "blocked",
         modeDeniedBySuggestOnly: true,
@@ -82,8 +93,7 @@ test("suggest_only + explicit + humanApproved → bypass mode denial", () => {
         needsApproval: false,
         humanApprovedExecution: true,
     });
-    assert.equal(result.forceApprovalForExplicit, false);
-    assert.equal(result.bypassSuggestOnlyAfterHumanApproval, true);
+    assert.deepEqual(result, { forceApprovalForExplicit: false });
 });
 
 test("non-suggest_only blocks do not force approval or bypass", () => {
@@ -94,5 +104,5 @@ test("non-suggest_only blocks do not force approval or bypass", () => {
         humanApprovedExecution: true,
     });
     assert.equal(result.forceApprovalForExplicit, false);
-    assert.equal(result.bypassSuggestOnlyAfterHumanApproval, false);
+    assert.deepEqual(Object.keys(result), ["forceApprovalForExplicit"]);
 });

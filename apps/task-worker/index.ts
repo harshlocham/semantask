@@ -22,9 +22,16 @@ import {
     shouldFailClosedOnLeakedExecution,
 } from "@semantask/services/task-execution-enqueue.service";
 import {
+    isApprovedReentryUnderSuggestOnly,
+    resolveApprovedReentryFlags,
     resolveSuggestOnlyPolicyOverride,
     shouldSkipSuggestOnlyIngressFailClosed,
 } from "./services/suggest-only-execution-gate.js";
+import {
+    buildApprovalPendingIdempotencyKey,
+    buildApprovalPendingPatchAfter,
+    isApprovalSatisfiedByReviewer,
+} from "./services/approval-pending-action.js";
 import { assertExecutionQuotas, OrgQuotaExceededError } from "@semantask/services/organization-quota.service";
 import { getOrganizationById } from "@semantask/services/organization.service";
 import { GLOBAL_EXECUTION_CONFIDENCE_BASELINE } from "./services/execution-confidence.js";
@@ -228,6 +235,8 @@ type TaskExecutionRequestedPayload = {
     humanApprovedExecution?: boolean;
     /** Set when a clarification reply resumes a paused run; unique per answer. */
     clarificationResumeId?: string;
+    /** The explicit manager request row this event settles (requestTaskExecution). */
+    requestTaskActionId?: string;
 };
 
 type TaskExecutionApprovedPayload = {
@@ -248,6 +257,11 @@ type TaskSocketBridgePayload = {
 
 type NormalizedTaskExecutionRequestedPayload = Omit<TaskExecutionRequestedPayload, "actionType"> & {
     actionType: TaskExecutionActionType;
+    /**
+     * Set only by processTaskExecutionApproved, never read from an outbox
+     * payload: the approved TaskAction this run re-enters with.
+     */
+    approvedTaskActionId?: string;
 };
 
 function wait(ms: number) {
@@ -332,6 +346,9 @@ function normalizeTaskExecutionRequestedPayload(payload: Record<string, unknown>
         humanApprovedExecution: payload.humanApprovedExecution === true,
         ...(typeof payload.clarificationResumeId === "string" && payload.clarificationResumeId.length > 0
             ? { clarificationResumeId: payload.clarificationResumeId }
+            : {}),
+        ...(typeof payload.requestTaskActionId === "string" && payload.requestTaskActionId.length > 0
+            ? { requestTaskActionId: payload.requestTaskActionId }
             : {}),
     };
 }
@@ -512,6 +529,27 @@ function provisionalRunId(taskId: string): string {
     return `run-${taskId}-${Date.now()}`;
 }
 
+/**
+ * Move the explicit manager request row out of `requested` once policy has
+ * decided without a reviewer. Left in `requested`, it reads as in flight and
+ * every later request for the task returns alreadyPending.
+ */
+async function settleExplicitRequestRow(
+    payload: NormalizedTaskExecutionRequestedPayload,
+    executionState: "approved" | "blocked",
+    error: string | null = null
+) {
+    if (!payload.requestTaskActionId) {
+        return;
+    }
+    await taskRepo.settleExplicitRequest({
+        taskActionId: payload.requestTaskActionId,
+        taskId: payload.taskId,
+        executionState,
+        error,
+    });
+}
+
 async function processTaskExecutionRequested(payload: NormalizedTaskExecutionRequestedPayload) {
     const queuedAt = new Date().toISOString();
     const actionSummary = `${payload.actionType} requested for task ${payload.taskId}`;
@@ -533,6 +571,7 @@ async function processTaskExecutionRequested(payload: NormalizedTaskExecutionReq
 
     const existingTask = await TaskModel.findById(payload.taskId);
     if (existingTask?.cancelRequestedAt) {
+        await settleExplicitRequestRow(payload, "blocked", "Task cancelled.");
         await processTaskCancelRequested({
             taskId: payload.taskId,
             conversationId: payload.conversationId,
@@ -554,6 +593,7 @@ async function processTaskExecutionRequested(payload: NormalizedTaskExecutionReq
         const org = await getOrganizationById(organizationId);
         if (!org || org.status === "suspended") {
             const reason = "Organization is suspended; execution blocked.";
+            await settleExplicitRequestRow(payload, "blocked", reason);
             await updateTaskLifecycle({
                 taskId: payload.taskId,
                 conversationId: payload.conversationId,
@@ -572,6 +612,7 @@ async function processTaskExecutionRequested(payload: NormalizedTaskExecutionReq
             await assertExecutionQuotas(organizationId);
         } catch (quotaError) {
             if (quotaError instanceof OrgQuotaExceededError) {
+                await settleExplicitRequestRow(payload, "blocked", quotaError.message);
                 await updateTaskLifecycle({
                     taskId: payload.taskId,
                     conversationId: payload.conversationId,
@@ -656,23 +697,41 @@ async function processTaskExecutionRequested(payload: NormalizedTaskExecutionReq
     const skipSuggestOnlyFailClosed = shouldSkipSuggestOnlyIngressFailClosed(payload);
 
     if (shouldFailClosedOnLeakedExecution(effectiveExecutionMode) && !skipSuggestOnlyFailClosed) {
-        const blockedReason = "Execution blocked: suggest_only ingress forbids tool execution.";
-        recordSuggestOnlyExecutionEnqueueAttempt({
-            taskId: payload.taskId,
-            conversationId: payload.conversationId,
-            triggerMessageId: payload.triggerMessageId,
-            executionMode: effectiveExecutionMode,
-            source: "processTaskExecutionRequested.leaked",
-        });
-        logExecution("error", {
-            event: "execution.enqueue.suggest_only_invariant",
-            workerId: WORKER_ID,
-            taskId: payload.taskId,
-            conversationId: payload.conversationId,
-            actionType: payload.actionType,
-            "execution.mode": effectiveExecutionMode,
-            leakedOutboxEvent: true,
-        });
+        // A reviewer-approved explicit request is expected here, not a leak:
+        // ToolExecutor would deny every tool under suggest_only, so stop before
+        // the agent run with a reason the reviewer can act on.
+        const approvedReentry = isApprovedReentryUnderSuggestOnly(payload);
+        const blockedReason = approvedReentry
+            ? "Approved, but execution mode is suggest_only, so AI tools cannot run. Change the execution mode to run tools."
+            : "Execution blocked: suggest_only ingress forbids tool execution.";
+        await settleExplicitRequestRow(payload, "blocked", blockedReason);
+        if (approvedReentry) {
+            logExecution("info", {
+                event: "execution.mode.approved_reentry_blocked",
+                workerId: WORKER_ID,
+                taskId: payload.taskId,
+                conversationId: payload.conversationId,
+                approvedTaskActionId: payload.approvedTaskActionId ?? null,
+                "execution.mode": effectiveExecutionMode,
+            });
+        } else {
+            recordSuggestOnlyExecutionEnqueueAttempt({
+                taskId: payload.taskId,
+                conversationId: payload.conversationId,
+                triggerMessageId: payload.triggerMessageId,
+                executionMode: effectiveExecutionMode,
+                source: "processTaskExecutionRequested.leaked",
+            });
+            logExecution("error", {
+                event: "execution.enqueue.suggest_only_invariant",
+                workerId: WORKER_ID,
+                taskId: payload.taskId,
+                conversationId: payload.conversationId,
+                actionType: payload.actionType,
+                "execution.mode": effectiveExecutionMode,
+                leakedOutboxEvent: true,
+            });
+        }
 
         await appendExecutionAudit({
             taskId: payload.taskId,
@@ -695,7 +754,7 @@ async function processTaskExecutionRequested(payload: NormalizedTaskExecutionReq
                 success: false,
                 confidence: clampConfidence(confidence),
                 evidence: {
-                    reason: "suggest_only_ingress_block",
+                    reason: approvedReentry ? "suggest_only_approved_reentry_block" : "suggest_only_ingress_block",
                     policyDecision: safePolicyDecision,
                 },
                 error: blockedReason,
@@ -764,6 +823,7 @@ async function processTaskExecutionRequested(payload: NormalizedTaskExecutionReq
             }
 
             const denyReason = error instanceof Error ? error.message : "Tool grant denied";
+            await settleExplicitRequestRow(payload, "blocked", denyReason);
 
             logExecution("warn", {
                 event: "tool_grant.deny",
@@ -848,8 +908,8 @@ async function processTaskExecutionRequested(payload: NormalizedTaskExecutionReq
         reason.includes("execution_mode:suggest_only")
     );
     // Explicit manager request under suggest_only → approval_required (not hard block).
-    // Human-approved re-entry under suggest_only may proceed past mode denial.
-    const { forceApprovalForExplicit, bypassSuggestOnlyAfterHumanApproval } =
+    // An approved re-entry never gets here under suggest_only: ingress stops it.
+    const { forceApprovalForExplicit } =
         resolveSuggestOnlyPolicyOverride({
             policyOutcome: policyDecision.outcome,
             modeDeniedBySuggestOnly,
@@ -858,17 +918,30 @@ async function processTaskExecutionRequested(payload: NormalizedTaskExecutionReq
             humanApprovedExecution: payload.humanApprovedExecution,
         });
 
-    const requiresApproval = policyDecision.outcome === "approval_required" || forceApprovalForExplicit;
+    const approvalSatisfiedByReviewer = isApprovalSatisfiedByReviewer({
+        policyOutcome: policyDecision.outcome,
+        approvedTaskActionId: payload.approvedTaskActionId,
+    });
+    if (approvalSatisfiedByReviewer) {
+        logExecution("info", {
+            event: "execution.policy.approval_satisfied",
+            workerId: WORKER_ID,
+            taskId: payload.taskId,
+            conversationId: payload.conversationId,
+            actionType: payload.actionType,
+            approvedTaskActionId: payload.approvedTaskActionId,
+            reasons: safePolicyDecision.reasons,
+        });
+    }
+    const requiresApproval = (policyDecision.outcome === "approval_required" && !approvalSatisfiedByReviewer)
+        || forceApprovalForExplicit;
 
-    // Human-approved suggest_only re-entry may bypass mode denial only — never
-    // unrelated unsafe policy denials (domains, recipients, etc.).
-    const bypassSuggestOnlyModeDenial = bypassSuggestOnlyAfterHumanApproval && !unsafe;
-
-    if ((policyDecision.outcome === "blocked" || unsafe) && !forceApprovalForExplicit && !bypassSuggestOnlyModeDenial) {
+    if ((policyDecision.outcome === "blocked" || unsafe) && !forceApprovalForExplicit) {
         const modeDenied = modeDeniedBySuggestOnly;
         const blockedReason = unsafe
             ? "Execution blocked by policy: action marked unsafe."
             : (policyDecision.reasons.join(" ") || "Execution blocked by policy.");
+        await settleExplicitRequestRow(payload, "blocked", blockedReason);
 
         // reuse hoisted safePolicyDecision
 
@@ -941,63 +1014,19 @@ async function processTaskExecutionRequested(payload: NormalizedTaskExecutionReq
     }
 
     if (requiresApproval) {
-        try {
-            const pendingAction = await taskRepo.createTaskAction({
+        const approvalReason = `Action requires human approval before execution. ${policyDecision.reasons.join(" ")}`;
+        // An explicit manager request becomes the approval row itself. Its
+        // patch.after already carries explicitManagerRequest, and
+        // requestTaskExecution has already notified reviewers about it.
+        const promotedRequest = payload.requestTaskActionId
+            ? await taskRepo.promoteExplicitRequestToApprovalPending({
+                taskActionId: payload.requestTaskActionId,
                 taskId: payload.taskId,
-                conversationId: payload.conversationId,
-                actorType: payload.requestedByType,
-                actorId: payload.requestedById,
-                actionType: payload.actionType,
-                toolName: payload.actionType,
-                messageId: payload.triggerMessageId,
-                parameters: payload.parameters,
-                executionState: "approval_pending",
-                summary: actionSummary,
-                error: null,
-                patch: {
-                    before: null,
-                    after: {
-                        actionType: payload.actionType,
-                        parameters: payload.parameters,
-                        confidence,
-                        needsApproval: true,
-                        status: "approval_pending",
-                        policyDecision: safePolicyDecision,
-                    },
-                },
-                reason: `Action requires human approval before execution. ${policyDecision.reasons.join(" ")}`,
-                // A clarification resume reuses the original trigger; without its own
-                // suffix the approval row collides with the first run's and is skipped.
-                idempotencyKey: `${payload.taskId}:${payload.actionType}:${payload.triggerMessageId}:approval_pending${payload.clarificationResumeId ? `:${payload.clarificationResumeId}` : ""}`,
-            });
-
-            if (organizationId && pendingAction?._id) {
-                const title =
-                    typeof existingTask?.title === "string" && existingTask.title.trim()
-                        ? existingTask.title
-                        : `Task ${payload.taskId}`;
-                void import("@semantask/services/notify-approval.service")
-                    .then(({ notifyApprovalRequired }) =>
-                        notifyApprovalRequired({
-                            organizationId,
-                            taskId: payload.taskId,
-                            actionId: pendingAction._id.toString(),
-                            title,
-                            conversationId: payload.conversationId,
-                            actorUserId: payload.requestedById,
-                            reasonText: `Action “${payload.actionType.replace(/_/g, " ")}” for "${title}" needs approval.`,
-                        })
-                    )
-                    .catch((error) => {
-                        logExecution("warn", {
-                            event: "approval.notify.failed",
-                            workerId: WORKER_ID,
-                            taskId: payload.taskId,
-                            error: error instanceof Error ? error.message : String(error),
-                        });
-                    });
-            }
-
+                policyDecision: safePolicyDecision,
+                reason: approvalReason,
+            })
+            : null;
+        if (promotedRequest) {
             await appendExecutionAudit({
                 taskId: payload.taskId,
                 conversationId: payload.conversationId,
@@ -1010,10 +1039,72 @@ async function processTaskExecutionRequested(payload: NormalizedTaskExecutionReq
                 decision: "approval_required",
                 reason: policyDecision.reasons.join(" "),
             });
-        } catch (error) {
-            const maybeMongoError = error as { code?: number };
-            if (maybeMongoError?.code !== 11000) {
-                throw error;
+        } else {
+            try {
+                const pendingAction = await taskRepo.createTaskAction({
+                    taskId: payload.taskId,
+                    conversationId: payload.conversationId,
+                    actorType: payload.requestedByType,
+                    actorId: payload.requestedById,
+                    actionType: payload.actionType,
+                    toolName: payload.actionType,
+                    messageId: payload.triggerMessageId,
+                    parameters: payload.parameters,
+                    executionState: "approval_pending",
+                    summary: actionSummary,
+                    error: null,
+                    patch: {
+                        before: null,
+                        after: buildApprovalPendingPatchAfter(payload, confidence, safePolicyDecision),
+                    },
+                    reason: approvalReason,
+                    idempotencyKey: buildApprovalPendingIdempotencyKey(payload),
+                });
+
+                if (organizationId && pendingAction?._id) {
+                    const title =
+                        typeof existingTask?.title === "string" && existingTask.title.trim()
+                            ? existingTask.title
+                            : `Task ${payload.taskId}`;
+                    void import("@semantask/services/notify-approval.service")
+                        .then(({ notifyApprovalRequired }) =>
+                            notifyApprovalRequired({
+                                organizationId,
+                                taskId: payload.taskId,
+                                actionId: pendingAction._id.toString(),
+                                title,
+                                conversationId: payload.conversationId,
+                                actorUserId: payload.requestedById,
+                                reasonText: `Action “${payload.actionType.replace(/_/g, " ")}” for "${title}" needs approval.`,
+                            })
+                        )
+                        .catch((error) => {
+                            logExecution("warn", {
+                                event: "approval.notify.failed",
+                                workerId: WORKER_ID,
+                                taskId: payload.taskId,
+                                error: error instanceof Error ? error.message : String(error),
+                            });
+                        });
+                }
+
+                await appendExecutionAudit({
+                    taskId: payload.taskId,
+                    conversationId: payload.conversationId,
+                    organizationId,
+                    actorId: payload.requestedById,
+                    runId: provisionalRun,
+                    toolName: payload.actionType,
+                    action: "requested",
+                    parameters: payload.parameters ?? {},
+                    decision: "approval_required",
+                    reason: policyDecision.reasons.join(" "),
+                });
+            } catch (error) {
+                const maybeMongoError = error as { code?: number };
+                if (maybeMongoError?.code !== 11000) {
+                    throw error;
+                }
             }
         }
 
@@ -1063,6 +1154,8 @@ async function processTaskExecutionRequested(payload: NormalizedTaskExecutionReq
         taskExecutionCounter.inc({ outcome: "approval" });
         return;
     }
+
+    await settleExplicitRequestRow(payload, "approved");
 
     const leaseResult = await withExecutionLease(
         { taskId: payload.taskId, workerId: WORKER_ID },
@@ -1205,6 +1298,19 @@ async function processTaskExecutionApproved(payload: TaskExecutionApprovedPayloa
         throw new Error(`Task action not found: ${payload.taskActionId}`);
     }
 
+    // The approvals route marks the row approved before enqueueing this event.
+    // Anything else did not come from a reviewer decision: do not run it.
+    if (taskAction.executionState !== "approved") {
+        logExecution("warn", {
+            event: "execution.approval.not_approved",
+            workerId: WORKER_ID,
+            taskId: payload.taskId,
+            taskActionId: payload.taskActionId,
+            executionState: taskAction.executionState ?? null,
+        });
+        return;
+    }
+
     await taskRepo.updateTaskActionExecutionState({
         taskActionId: payload.taskActionId,
         executionState: "approved",
@@ -1230,8 +1336,8 @@ async function processTaskExecutionApproved(payload: TaskExecutionApprovedPayloa
         // Human approval satisfies the approval requirement gate, but policy is still evaluated before execution.
         needsApproval: false,
         // S2.4: only the explicit manager "Allow AI tools" path may bypass suggest_only after approval.
-        explicitManagerRequest: patchAfter.explicitManagerRequest === true,
-        humanApprovedExecution: patchAfter.explicitManagerRequest === true,
+        ...resolveApprovedReentryFlags(patchAfter),
+        approvedTaskActionId: payload.taskActionId,
     };
 
     await processTaskExecutionRequested(normalizedPayload);

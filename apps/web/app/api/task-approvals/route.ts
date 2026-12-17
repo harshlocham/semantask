@@ -192,7 +192,8 @@ export async function POST(req: NextRequest) {
         const reviewerComment = body.reviewerComment ?? body.reason ?? "Approved by reviewer.";
         const patchAfter = asRecord(action.patch?.after);
         const explicitManagerRequest = patchAfter.explicitManagerRequest === true;
-        // S2.4: only the explicit manager "Allow AI tools" path bypasses suggest_only.
+        // Marks an approved explicit manager request. The worker stops it at
+        // ingress under suggest_only and runs it after policy otherwise.
         const humanApprovedExecution = explicitManagerRequest;
 
         const updated = await updateTaskActionExecutionState({
