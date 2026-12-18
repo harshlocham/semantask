@@ -6,6 +6,7 @@ import TaskActionModel from "@semantask/db/models/TaskAction";
 import { logExecution } from "../execution-logger.js";
 import { withSpan } from "@semantask/observability";
 import { resolveToolParameters } from "../resolve-tool-params.js";
+import { matchesApprovedToolCall } from "../approved-tool-call.js";
 import {
     applyPromptGuardDecision,
     resolvePromptGuardMode,
@@ -385,6 +386,43 @@ export class ToolExecutor {
                     toolName: payload.toolName,
                     reason: "EXECUTION_MODE_DENIED",
                     executionMode: mode,
+                },
+                error: message,
+            };
+        }
+
+        // A run started from a reviewer's single-call approval may make that
+        // call and nothing else: no other tool, no other parameters.
+        const approvedToolCall = options?.approvedToolCall ?? null;
+        if (approvedToolCall && !matchesApprovedToolCall(approvedToolCall, payload)) {
+            const message = `Tool call denied: it does not match the call approved in ${approvedToolCall.taskActionId}.`;
+            logExecution("warn", {
+                event: "execution.approval.call_mismatch",
+                runId,
+                taskId: payload.taskId,
+                toolName: payload.toolName,
+                approvedToolName: approvedToolCall.toolName,
+                approvedTaskActionId: approvedToolCall.taskActionId,
+            });
+            await appendExecutionAudit({
+                taskId: payload.taskId,
+                conversationId: payload.conversationId,
+                organizationId,
+                actorId: options?.userId ?? null,
+                runId,
+                toolName: payload.toolName,
+                action: "denied",
+                parameters: payload.parameters ?? {},
+                decision: "APPROVAL_MISMATCH",
+                reason: message,
+            });
+            return {
+                summary: message,
+                adapterSuccess: false,
+                evidence: {
+                    toolName: payload.toolName,
+                    reason: "APPROVAL_MISMATCH",
+                    approvedTaskActionId: approvedToolCall.taskActionId,
                 },
                 error: message,
             };

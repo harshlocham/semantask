@@ -65,8 +65,17 @@ side effects under `suggest_only`.
    - A reviewer's approval of an explicit manager request (`approvedTaskActionId`
      plus `approvedExplicitManagerRequest`, both set only by
      `processTaskExecutionApproved`) satisfies `approval_required`, including the
-     `require_approval` cap — never `blocked`. Other approval rows name one tool
-     call with exact parameters and do not unlock an agent run.
+     `require_approval` cap — never `blocked`. Its parameters are hints, so the
+     approvals route refuses edits to them.
+   - An approval row that names a registered tool (a proposal from
+     `proposeExecutionFromSuggestion`) approves exactly one call
+     (`apps/task-worker/services/approved-tool-call.ts`). It also satisfies
+     `approval_required`, never `blocked`. The run skips planning and makes only
+     that call (`StepLoop.runApprovedToolCall`), and `ToolExecutor` denies any
+     other tool or parameters with `APPROVAL_MISMATCH`. A failure or a needed
+     clarification fails the task; nothing is retried without a new approval.
+   - Worker approval rows for tool `none` approve neither, so they still do
+     not unlock a run.
 
 3. **Trace relationships**
    - Policy decision outcomes: `auto_execute` | `approval_required` | `blocked`.

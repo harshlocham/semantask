@@ -50,6 +50,19 @@ function serializeTaskAction(action: Awaited<ReturnType<typeof getPendingApprova
     };
 }
 
+/** Canonical JSON (sorted keys, undefined dropped) so equal values compare equal. */
+function canonicalJson(value: unknown): string {
+    if (value === undefined) return "null";
+    if (value === null || typeof value !== "object") return JSON.stringify(value) ?? "null";
+    if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
+    const record = value as Record<string, unknown>;
+    return `{${Object.keys(record)
+        .filter((key) => record[key] !== undefined)
+        .sort()
+        .map((key) => `${JSON.stringify(key)}:${canonicalJson(record[key])}`)
+        .join(",")}}`;
+}
+
 function asRecord(value: unknown): Record<string, unknown> {
     if (value && typeof value === "object" && !Array.isArray(value)) {
         return value as Record<string, unknown>;
@@ -188,10 +201,27 @@ export async function POST(req: NextRequest) {
             return NextResponse.json({ approval: updated ? serializeTaskAction(updated) : null }, { status: 200 });
         }
 
-        const approvedParameters = body.parameters ?? action.parameters ?? {};
-        const reviewerComment = body.reviewerComment ?? body.reason ?? "Approved by reviewer.";
         const patchAfter = asRecord(action.patch?.after);
         const explicitManagerRequest = patchAfter.explicitManagerRequest === true;
+        // An "Allow AI tools" approval starts an agent run that plans its own
+        // calls; its parameters are hints the run does not use. Refuse edits so
+        // a reviewer is not led to think they bind the run. A single-call
+        // approval runs exactly the approved parameters, so edits apply there.
+        if (
+            explicitManagerRequest
+            && body.parameters !== undefined
+            && canonicalJson(body.parameters) !== canonicalJson(action.parameters ?? {})
+        ) {
+            return NextResponse.json(
+                {
+                    error: "Parameters cannot be edited on an Allow AI tools request: the approved run plans its own tool calls.",
+                },
+                { status: 400 }
+            );
+        }
+
+        const approvedParameters = body.parameters ?? action.parameters ?? {};
+        const reviewerComment = body.reviewerComment ?? body.reason ?? "Approved by reviewer.";
         // Marks an approved explicit manager request. The worker stops it at
         // ingress under suggest_only and runs it after policy otherwise.
         const humanApprovedExecution = explicitManagerRequest;

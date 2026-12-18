@@ -100,7 +100,8 @@ Breaking any of these is a product or correctness bug, not a style preference.
 4. **`ToolExecutor` is the side-effect boundary.** `apps/task-worker/services/agent/tool-executor.ts`
    is the only caller of `tool.execute(...)`, and external HTTP lives only in
    `apps/task-worker/services/tools/*.tool.ts`. It owns grants (`assertToolGrant`), execution-mode
-   denial, prompt-guard, idempotency, `TaskAction` audit rows, and spans.
+   denial, approved-call binding (`APPROVAL_MISMATCH`), prompt-guard,
+   idempotency, `TaskAction` audit rows, and spans.
    Never invoke a tool adapter from the step loop, a handler, or a script.
 5. **`AgentRunner` is a facade.** Public surface is `runTask` / `resumeTask`
    only; it composes `AgentContext`, `ToolExecutor`, `ShadowFsmWriter`,
@@ -274,6 +275,7 @@ Invariant → pinning test map:
 |---|---|
 | suggest_only bypasses are narrow | `apps/task-worker/tests/suggest-only-execution-gate.test.ts` |
 | approval re-entry: explicit marker, suggest_only stop, approval satisfies require_approval | `apps/task-worker/tests/approval-pending-action.test.ts` |
+| an approved single call runs exactly as approved | `apps/task-worker/tests/approved-tool-call.test.ts` |
 | mode gate + thresholds | `apps/task-worker/tests/execution-policy.test.ts` |
 | enqueue refuses under suggest_only | `packages/services/__tests__/task-execution-enqueue.service.test.ts` |
 | ingress stays suggest-first | `packages/services/__tests__/task-intelligence.suggest-only.test.ts` |

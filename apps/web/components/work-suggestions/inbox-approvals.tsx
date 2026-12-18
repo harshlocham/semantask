@@ -44,6 +44,18 @@ function asStringList(value: unknown): string[] {
     return [];
 }
 
+/** An "Allow AI tools" request: approving it starts an agent run that plans its own calls. */
+function isAgentRunApproval(item: TaskApprovalRecord): boolean {
+    const after = item.patch && typeof item.patch === "object"
+        ? (item.patch as { after?: unknown }).after
+        : null;
+    return Boolean(
+        after
+        && typeof after === "object"
+        && (after as Record<string, unknown>).explicitManagerRequest === true
+    );
+}
+
 const PREVIEW_CLASS =
     "grid grid-cols-[72px_minmax(0,1fr)] gap-x-3 gap-y-1 rounded-lg border border-border bg-muted/40 px-3 py-2 font-mono text-xs";
 
@@ -197,7 +209,8 @@ export function InboxApprovalsView() {
         setActionError(null);
         try {
             let parsedParameters: Record<string, unknown> | undefined;
-            const parameterText = paramsById[item._id] ?? "";
+            // Agent-run approvals take no parameter edits; send none.
+            const parameterText = isAgentRunApproval(item) ? "" : (paramsById[item._id] ?? "");
 
             if (parameterText.trim().length > 0) {
                 try {
@@ -409,28 +422,34 @@ export function InboxApprovalsView() {
                                             placeholder="Reviewer comment (optional)"
                                         />
                                     </div>
-                                    <details className="space-y-1.5">
-                                        <summary className="cursor-pointer text-xs text-muted-foreground hover:text-foreground">
-                                            Edit parameters
-                                        </summary>
-                                        <Label htmlFor={`params-${item._id}`} className="text-xs text-muted-foreground">
-                                            Parameters override (JSON object)
-                                        </Label>
-                                        <textarea
-                                            id={`params-${item._id}`}
-                                            data-testid="inbox-approvals-params"
-                                            className="min-h-[96px] w-full rounded-lg border border-input bg-background p-2 font-mono text-xs"
-                                            value={paramsById[item._id] ?? "{}"}
-                                            onChange={(event) => {
-                                                const value = event.target.value;
-                                                editedParamIdsRef.current[item._id] = true;
-                                                setParamsById((current) => ({
-                                                    ...current,
-                                                    [item._id]: value,
-                                                }));
-                                            }}
-                                        />
-                                    </details>
+                                    {isAgentRunApproval(item) ? (
+                                        <p className="text-xs text-muted-foreground" data-testid="inbox-approvals-agent-run">
+                                            Approving lets the AI plan and run its granted tools for this task. Each call still passes tool grants and policy checks.
+                                        </p>
+                                    ) : (
+                                        <details className="space-y-1.5">
+                                            <summary className="cursor-pointer text-xs text-muted-foreground hover:text-foreground">
+                                                Edit parameters
+                                            </summary>
+                                            <Label htmlFor={`params-${item._id}`} className="text-xs text-muted-foreground">
+                                                Parameters (JSON object). Approving runs exactly these values.
+                                            </Label>
+                                            <textarea
+                                                id={`params-${item._id}`}
+                                                data-testid="inbox-approvals-params"
+                                                className="min-h-[96px] w-full rounded-lg border border-input bg-background p-2 font-mono text-xs"
+                                                value={paramsById[item._id] ?? "{}"}
+                                                onChange={(event) => {
+                                                    const value = event.target.value;
+                                                    editedParamIdsRef.current[item._id] = true;
+                                                    setParamsById((current) => ({
+                                                        ...current,
+                                                        [item._id]: value,
+                                                    }));
+                                                }}
+                                            />
+                                        </details>
+                                    )}
                                     <div className="grid grid-cols-2 gap-2 pt-1">
                                         <Button
                                             size="sm"

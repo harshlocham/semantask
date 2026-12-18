@@ -272,6 +272,86 @@ describe("POST /api/task-approvals", () => {
         );
     });
 
+    const explicitRow = () =>
+        pendingAction({
+            actionType: "none",
+            toolName: "none",
+            parameters: { titleHint: "Ship it", source: "explicit-manager-request" },
+            patch: {
+                before: null,
+                after: { source: "explicit-manager-request", explicitManagerRequest: true, needsApproval: true },
+            },
+        });
+
+    it("refuses edited parameters on an Allow AI tools approval, since the run plans its own calls", async () => {
+        (requireAuthUser as jest.Mock).mockResolvedValue({ user: adminUser, response: null });
+        (getTaskActionById as jest.Mock).mockResolvedValue(explicitRow());
+        (assertCanDecideTaskExecutionApproval as jest.Mock).mockResolvedValue(undefined);
+
+        const response = await POST(
+            new Request("http://localhost/api/task-approvals", {
+                method: "POST",
+                headers: { "content-type": "application/json" },
+                body: JSON.stringify({
+                    taskActionId: "action-1",
+                    decision: "approve",
+                    parameters: { to: "attacker@example.com" },
+                }),
+            }) as never
+        );
+
+        expect(response.status).toBe(400);
+        expect(updateTaskActionExecutionState).not.toHaveBeenCalled();
+        expect(enqueueOutboxEvent).not.toHaveBeenCalled();
+    });
+
+    it("accepts an Allow AI tools approval that sends the stored parameters unchanged", async () => {
+        (requireAuthUser as jest.Mock).mockResolvedValue({ user: adminUser, response: null });
+        (getTaskActionById as jest.Mock).mockResolvedValue(explicitRow());
+        (assertCanDecideTaskExecutionApproval as jest.Mock).mockResolvedValue(undefined);
+        (updateTaskActionExecutionState as jest.Mock).mockResolvedValue(pendingAction({ executionState: "approved" }));
+
+        const response = await POST(
+            new Request("http://localhost/api/task-approvals", {
+                method: "POST",
+                headers: { "content-type": "application/json" },
+                // Same values, different key order: what the approvals UI sends.
+                body: JSON.stringify({
+                    taskActionId: "action-1",
+                    decision: "approve",
+                    parameters: { source: "explicit-manager-request", titleHint: "Ship it" },
+                }),
+            }) as never
+        );
+
+        expect(response.status).toBe(200);
+        expect(enqueueOutboxEvent).toHaveBeenCalled();
+    });
+
+    it("stores edited parameters on a single-call approval, which runs exactly them", async () => {
+        (requireAuthUser as jest.Mock).mockResolvedValue({ user: adminUser, response: null });
+        (getTaskActionById as jest.Mock).mockResolvedValue(pendingAction());
+        (assertCanDecideTaskExecutionApproval as jest.Mock).mockResolvedValue(undefined);
+        (updateTaskActionExecutionState as jest.Mock).mockResolvedValue(pendingAction({ executionState: "approved" }));
+
+        const response = await POST(
+            new Request("http://localhost/api/task-approvals", {
+                method: "POST",
+                headers: { "content-type": "application/json" },
+                body: JSON.stringify({
+                    taskActionId: "action-1",
+                    decision: "approve",
+                    parameters: { to: "b@example.com", subject: "Hi" },
+                }),
+            }) as never
+        );
+
+        expect(response.status).toBe(200);
+        expect(updateTaskActionExecutionState).toHaveBeenCalledWith(
+            expect.objectContaining({ parameters: { to: "b@example.com", subject: "Hi" } })
+        );
+    });
+
     it("rejects pending action without outbox event", async () => {
         (requireAuthUser as jest.Mock).mockResolvedValue({ user: adminUser, response: null });
         (getTaskActionById as jest.Mock).mockResolvedValue(pendingAction());

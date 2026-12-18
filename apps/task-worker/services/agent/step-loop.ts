@@ -19,6 +19,7 @@ import type { ToolExecutor } from "./tool-executor.js";
 import { combineAbortSignals } from "./types.js";
 import { getAgentModelOrDefault } from "../../config/llm.js";
 import { getWorkerRuntimeConfig } from "../../config/worker.js";
+import type { ApprovedToolCall } from "../approved-tool-call.js";
 import type {
     ActionExecutionResult,
     AvailableToolForDecision,
@@ -714,6 +715,12 @@ Reply to confirm receipt or contact support if you have questions.
             // reached a gated run: un-pause before either loop starts.
             if (preflight && this.clarification.hasUnresumedReply(preflight)) {
                 await this.clarification.resume(preflight);
+            }
+
+            // A reviewer approved one exact call: make it and nothing else,
+            // whichever loop is configured.
+            if (ctx?.approvedToolCall) {
+                return await this.runApprovedToolCall(taskId, runId, ctx.approvedToolCall, ctx);
             }
 
             if (this.ctx.persistentLoopEnabled) {
@@ -1602,6 +1609,275 @@ Reply to confirm receipt or contact support if you have questions.
         } finally {
             this.ctx.currentRunId = null;
             this.ctx.currentUsageContext = null;
+        }
+    }
+
+    /**
+     * Run exactly the call a reviewer approved: no planning, no LLM decision,
+     * no other tool. ToolExecutor still applies mode denial, grants,
+     * prompt-guard and idempotency, and denies anything that differs from the
+     * approval. A failure is final rather than retried: a retry would need a
+     * fresh decision, and the approval covered only this call.
+     */
+    private async runApprovedToolCall(
+        taskId: string,
+        runId: string,
+        approved: ApprovedToolCall,
+        ctx: RunTaskContext,
+    ): Promise<RunTaskOutcome> {
+        const task = await this.ctx.taskModel.findById(taskId);
+        if (!task) {
+            throw new Error(`Task not found: ${taskId}`);
+        }
+
+        this.setUsageContextFromTask(task);
+        await this.shadow.startShadowExecutionRun(task, runId);
+
+        const record: ExecutionActionRecord = {
+            taskId,
+            conversationId: task.conversationId.toString(),
+            toolName: approved.toolName,
+            parameters: approved.parameters,
+            messageId: task.sourceMessageIds?.[0] ? task.sourceMessageIds[0].toString() : null,
+            executionState: "approved",
+            stepId: `approved:${approved.taskActionId}`,
+            attempt: 1,
+        };
+        const context: LoopContext = {
+            task,
+            action: record,
+            retryCount: 0,
+            maxRetries: 0,
+            attemptPayload: record,
+            observed: null,
+            verification: null,
+        };
+
+        const runAbortController = new AbortController();
+        if (ctx.abortSignal) {
+            if (ctx.abortSignal.aborted) {
+                runAbortController.abort();
+            } else {
+                ctx.abortSignal.addEventListener("abort", () => runAbortController.abort(), { once: true });
+            }
+        }
+        const cancelWatcher = this.startCancelWatcher(taskId, runAbortController);
+        this.ctx.currentExecutionSignal = runAbortController.signal;
+
+        const fail = async (reason: string, step: string): Promise<RunTaskOutcome> => {
+            await this.shadow.persistShadowExecutionState(task, {
+                type: "ERROR_OCCURRED",
+                reason,
+                retryable: false,
+                category: "approved_call_failed",
+                retryCount: 0,
+                maxRetries: 0,
+                finishedAt: new Date().toISOString(),
+            });
+            await this.ctx.updateTask(task, {
+                status: "failed",
+                progress: 100,
+                result: {
+                    success: false,
+                    confidence: context.verification?.confidence ?? 0,
+                    evidence: context.observed?.evidence ?? null,
+                    error: reason,
+                },
+            });
+            await this.appendCheckpoint(task, { step: "failed", status: "completed", progress: 100 });
+            await this.emitExecutionUpdate(task, {
+                state: "failed",
+                summary: reason,
+                error: reason,
+                phase: "finalize",
+                step,
+                progress: 100,
+                details: {
+                    toolName: approved.toolName,
+                    toolInput: approved.parameters,
+                    toolOutput: this.ctx.summarizeEvidence(context.observed?.evidence),
+                },
+            });
+            return {
+                completed: false,
+                retryCount: 0,
+                maxRetries: 0,
+                result: context.observed,
+                verification: context.verification,
+            };
+        };
+
+        try {
+            logExecution("info", {
+                event: "execution.approved_call.started",
+                workerId: this.ctx.workerId,
+                runId,
+                taskId,
+                toolName: approved.toolName,
+                approvedTaskActionId: approved.taskActionId,
+            });
+
+            await this.ctx.updateTask(task, { status: "executing" });
+            await this.shadow.persistShadowExecutionState(task, { type: "PLAN_READY" });
+            await this.shadow.persistShadowExecutionState(task, { type: "ITERATION_START", iteration: 1 });
+
+            const tool = this.ctx.toolRegistry.get(approved.toolName);
+            const validationError = tool ? validateToolParameters(tool, approved.parameters) : `No tool registered for name ${approved.toolName}.`;
+            if (validationError) {
+                return await fail(
+                    `The approved values for ${approved.toolName} are not valid tool input: ${validationError}`,
+                    "approved_call_invalid",
+                );
+            }
+
+            const idempotencyKey = mongoose.connection.readyState === 1
+                ? this.toolExecutor.buildToolIdempotencyKey({
+                    taskId,
+                    stepId: record.stepId ?? null,
+                    toolName: approved.toolName,
+                    params: approved.parameters,
+                })
+                : null;
+            await this.shadow.persistShadowExecutionState(task, {
+                type: "TOOL_STARTED",
+                stepId: record.stepId ?? approved.toolName,
+                toolName: approved.toolName,
+                attempt: 1,
+                idempotencyKey: idempotencyKey ?? "persistence_unavailable",
+            });
+            await this.appendCheckpoint(task, { step: "execute", status: "started", historyDelta: { attempts: 1 } });
+            await this.emitExecutionUpdate(task, {
+                state: "running",
+                summary: `Executing the approved '${approved.toolName}' call.`,
+                phase: "tool_execute",
+                step: "execute_approved_call",
+                progress: 35,
+                details: {
+                    toolName: approved.toolName,
+                    toolInput: approved.parameters,
+                },
+            });
+
+            const cancelled = await this.resolveCancellationBeforeSideEffect(taskId, runAbortController, runId);
+            if (cancelled) {
+                return cancelled;
+            }
+
+            const executed = await this.toolExecutor.execute({ ...record, idempotencyKey }, {
+                userId: this.getTaskUserId(task),
+                organizationId: task.organizationId?.toString?.() ?? null,
+                approvedToolCall: approved,
+            });
+
+            const clarification = this.clarification.getClarificationPayload(executed);
+            if (clarification) {
+                // The approval covered these exact values; anything a
+                // clarification would change needs a new approval.
+                context.observed = executed;
+                return await fail(
+                    `The approved ${approved.toolName} call needs clarification: ${clarification.question} Edit the values and request approval again.`,
+                    "approved_call_needs_clarification",
+                );
+            }
+
+            await this.appendCheckpoint(task, { step: "execute", status: "completed" });
+            await this.shadow.persistShadowExecutionState(task, { type: "TOOL_OBSERVED" });
+            context.observed = await this.toolExecutor.observe(context, executed);
+            await this.shadow.persistShadowExecutionState(task, { type: "TOOL_VERIFIED" });
+            context.verification = await this.toolExecutor.verify(context.observed, context);
+
+            if (!context.verification.success) {
+                await this.appendCheckpoint(task, {
+                    step: "verify",
+                    status: "failed",
+                    historyDelta: {
+                        failures: 1,
+                        appendResult: {
+                            attempt: 1,
+                            success: false,
+                            summary: context.observed.summary,
+                            error: context.observed.error ?? "Verification failed",
+                            validationLog: context.verification.validationLog,
+                        },
+                    },
+                });
+                return await fail(
+                    context.observed.error ?? `The approved ${approved.toolName} call did not succeed.`,
+                    "approved_call_failed",
+                );
+            }
+
+            await this.shadow.persistShadowExecutionState(task, { type: "STEP_COMPLETED" });
+            await this.appendCheckpoint(task, {
+                step: "verify",
+                status: "completed",
+                historyDelta: {
+                    appendResult: {
+                        attempt: 1,
+                        success: true,
+                        summary: context.observed.summary,
+                        validationLog: context.verification.validationLog,
+                    },
+                },
+            });
+            await this.shadow.persistShadowExecutionState(task, {
+                type: "GOAL_ACHIEVED",
+                finishedAt: new Date().toISOString(),
+                runId: this.ctx.getCurrentRunId(),
+                result: {
+                    confidence: context.verification.confidence,
+                    summary: context.observed.summary,
+                    evidence: context.observed.evidence ?? null,
+                },
+            });
+            await this.ctx.updateTask(task, {
+                status: "completed",
+                progress: 100,
+                result: {
+                    success: true,
+                    confidence: context.verification.confidence,
+                    evidence: {
+                        approvedTaskActionId: approved.taskActionId,
+                        execution: context.observed.evidence ?? null,
+                        validationLog: context.verification.validationLog,
+                    },
+                },
+            });
+            await this.appendCheckpoint(task, { step: "done", status: "completed", progress: 100 });
+            await this.emitExecutionUpdate(task, {
+                state: "succeeded",
+                summary: context.observed.summary,
+                phase: "finalize",
+                step: "approved_call_completed",
+                progress: 100,
+                details: {
+                    toolName: approved.toolName,
+                    toolInput: approved.parameters,
+                    toolOutput: this.ctx.summarizeEvidence(context.observed.evidence),
+                    verification: {
+                        success: true,
+                        confidence: context.verification.confidence,
+                    },
+                },
+            });
+
+            return {
+                completed: true,
+                retryCount: 0,
+                maxRetries: 0,
+                result: context.observed,
+                verification: context.verification,
+            };
+        } catch (error) {
+            const reason = error instanceof Error ? error.message : "Approved call failed.";
+            const cancelled = await this.resolveCancellationBeforeSideEffect(taskId, runAbortController, runId);
+            if (cancelled) {
+                return cancelled;
+            }
+            return await fail(reason, "approved_call_exception");
+        } finally {
+            cancelWatcher.stop();
+            this.ctx.currentExecutionSignal = null;
         }
     }
 
