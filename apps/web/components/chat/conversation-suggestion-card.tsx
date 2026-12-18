@@ -17,6 +17,7 @@ import {
     requestTaskExecutionApi,
 } from "@/lib/utils/api";
 import { taskHref } from "@/lib/work-links";
+import { useTaskExecutionAvailability } from "@/hooks/useTaskExecutionAvailability";
 import {
     suggestionConfidencePercent,
     suggestionOutcome,
@@ -49,6 +50,9 @@ export function ConversationSuggestionCard({
     const proposed = suggestion.status === "proposed";
     const converted = suggestion.status === "converted" && Boolean(suggestion.convertedTaskId);
     const toolLabel = suggestionToolLabel(suggestion);
+    const executionAvailability = useTaskExecutionAvailability(
+        converted && toolLabel ? suggestion.convertedTaskId : null
+    );
     const assigneeIds = suggestion.candidates.assigneeCandidates ?? [];
     const assigneeCount = assigneeIds.length;
     const participants = useChatStore((s) => s.selectedConversation?.participants);
@@ -222,16 +226,29 @@ export function ConversationSuggestionCard({
                         <div className="rounded-lg border border-primary/15 bg-primary/5 p-2.5" data-testid="conversation-suggestion-tools">
                             <p className="text-[11px] font-medium text-primary">AI identified an action</p>
                             <p className="mt-1 text-sm font-medium text-foreground">{toolLabel}</p>
-                            <p className="mt-0.5 text-xs text-muted-foreground">
-                                Allowing it is separate from accepting the suggestion. No tools run automatically.
-                            </p>
+                            {executionAvailability.blockedMessage ? (
+                                <p
+                                    className="mt-0.5 text-xs text-muted-foreground"
+                                    data-testid="conversation-suggestion-tools-blocked"
+                                >
+                                    {executionAvailability.blockedMessage}
+                                </p>
+                            ) : (
+                                <p className="mt-0.5 text-xs text-muted-foreground">
+                                    Allowing it is separate from accepting the suggestion. No tools run automatically.
+                                </p>
+                            )}
                             <Button
                                 type="button"
                                 size="sm"
                                 variant="outline"
                                 className="mt-2 h-8 w-full bg-background"
                                 data-testid="conversation-suggestion-review-action"
-                                disabled={pending !== null}
+                                disabled={
+                                    pending !== null
+                                    || executionAvailability.loading
+                                    || Boolean(executionAvailability.blockedMessage)
+                                }
                                 onClick={() => void reviewAction()}
                             >
                                 Review action

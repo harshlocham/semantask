@@ -88,7 +88,10 @@ Breaking any of these is a product or correctness bug, not a style preference.
    step (`apps/task-worker/services/suggest-only-execution-gate.ts`). Its
    approved re-entry (`humanApprovedExecution`) is stopped at ingress under
    suggest_only, since `ToolExecutor` denies every tool there; nothing bypasses
-   the mode denial. `needsApproval` alone must **never** skip the guard.
+   the mode denial. `requestTaskExecution` refuses a new request under
+   suggest_only (409), so the skip only matters for a request enqueued before
+   the workspace switched to suggest_only. `needsApproval` alone must
+   **never** skip the guard.
    Accepting a suggestion must never enqueue execution
    (`isAcceptCreatesExecutionEnabled()` returns `false`).
 3. **Execution policy runs before side effects.** `evaluateExecutionPolicy`
@@ -139,7 +142,7 @@ creates a coordination task. Tool execution is a later request, gated by §2.
 |---|---|---|
 | Accept never enqueues `task.execution.*`. It creates a coordination task and may call `proposeExecutionFromSuggestion`. `acceptWorkSuggestion` calls `assertAcceptCreatesCoordinationOnly`. | `packages/services/work-suggestion.service.ts`, `packages/services/execution-proposal.service.ts`, `packages/services/config/flags.ts` | `packages/services/__tests__/work-suggestion.mutations.test.ts` |
 | `isAcceptCreatesExecutionEnabled()` returns `false`. | `packages/services/config/flags.ts` | `packages/services/__tests__/config.flags.test.ts` |
-| A manager request that may enqueue goes through `requestTaskExecution`. | `packages/services/task-execution-request.service.ts` | `apps/web/test/task-request-execution.route.test.ts` |
+| A manager request that may enqueue goes through `requestTaskExecution`, which refuses under suggest_only. The UI asks `GET /api/tasks/:id/request-execution` first and disables the action. | `packages/services/task-execution-request.service.ts` | `apps/web/test/task-request-execution.route.test.ts` |
 | `notifyUser` claims a `NotifyDedupe` key before send and releases it when delivery does not succeed. | `packages/services/notify.service.ts` | `packages/services/__tests__/notify.service.test.ts` |
 | Suggestion access, approval decisions, and coordination-task writes go through `authorization.service`. | `packages/services/authorization.service.ts` | `packages/services/__tests__/authorization.service.test.ts` |
 
@@ -285,6 +288,7 @@ Invariant → pinning test map:
 | accept never enqueues execution | `packages/services/__tests__/work-suggestion.mutations.test.ts` |
 | accept-creates-execution stays off | `packages/services/__tests__/config.flags.test.ts` |
 | manager execution request | `apps/web/test/task-request-execution.route.test.ts` |
+| request refused under suggest_only | `packages/services/__tests__/task-execution-request.service.test.ts` |
 | notify dedupe | `packages/services/__tests__/notify.service.test.ts` |
 | suggestion, approval, and coordination access | `packages/services/__tests__/authorization.service.test.ts` |
 

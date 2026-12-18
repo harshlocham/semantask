@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { UserChip, userDisplayName } from "@/components/people/user-chip";
+import { useTaskExecutionAvailability } from "@/hooks/useTaskExecutionAvailability";
 
 export type OrgMemberOption = {
     userId: string;
@@ -53,6 +54,10 @@ export function WorkInboxTriage({
     const canAssign = isConverted;
     const canAcceptOrDismiss = isProposed;
     const UNASSIGNED = "";
+    const executionAvailability = useTaskExecutionAvailability(
+        isConverted ? suggestion.convertedTaskId : null
+    );
+    const aiToolsBlockedMessage = executionAvailability.blockedMessage;
 
     const memberById = useMemo(() => {
         const map = new Map<string, OrgMemberOption>();
@@ -180,7 +185,12 @@ export function WorkInboxTriage({
                     size="sm"
                     variant="outline"
                     className="h-8 w-full rounded-lg"
-                    disabled={actionPending || !onAllowAiTools}
+                    disabled={
+                        actionPending
+                        || !onAllowAiTools
+                        || executionAvailability.loading
+                        || Boolean(aiToolsBlockedMessage)
+                    }
                     onClick={() => void onAllowAiTools?.()}
                 >
                     Allow AI tools
@@ -196,10 +206,15 @@ export function WorkInboxTriage({
             ) : (
                 <p className="text-[11px] text-muted-foreground" data-testid="work-inbox-owner">No owner selected</p>
             )}
-            <p className="text-[11px] text-muted-foreground">
+            <p
+                className="text-[11px] text-muted-foreground"
+                data-testid={aiToolsBlockedMessage ? "suggestion-allow-ai-tools-blocked" : undefined}
+            >
                 {isProposed
                     ? "Accept creates a task. It does not run tools."
-                    : "Allow AI tools requests execution approval — separate from accepting a suggestion."}
+                    : aiToolsBlockedMessage
+                        ? aiToolsBlockedMessage
+                        : "Allow AI tools requests execution approval — separate from accepting a suggestion."}
                 {!organizationId ? " Personal workspace: Me or Unassigned only." : null}
             </p>
 

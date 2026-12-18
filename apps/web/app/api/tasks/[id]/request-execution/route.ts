@@ -5,7 +5,10 @@ import { connectToDatabase } from "@/lib/Db/db";
 import { requireAuthUser } from "@/lib/utils/auth/requireAuthUser";
 import { AuthorizationError } from "@semantask/services/authorization.service";
 import { ValidationError, ConflictError } from "@semantask/services/organization-errors";
-import { requestTaskExecution } from "@semantask/services/task-execution-request.service";
+import {
+    getTaskExecutionRequestAvailability,
+    requestTaskExecution,
+} from "@semantask/services/task-execution-request.service";
 
 type RouteContext = { params: Promise<{ id: string }> };
 
@@ -49,6 +52,50 @@ function serializeTaskAction(action: {
         idempotencyKey: action.idempotencyKey,
         createdAt: action.createdAt.toISOString(),
     };
+}
+
+/** Whether a request would be accepted: the workspace's execution mode for this task. */
+export async function GET(req: NextRequest, context: RouteContext) {
+    return withRequestCorrelation(req, async () => {
+        const guard = await requireAuthUser();
+        if (guard.response) {
+            return guard.response;
+        }
+
+        const { id } = await context.params;
+
+        try {
+            await connectToDatabase();
+            const availability = await getTaskExecutionRequestAvailability({
+                taskId: id,
+                actorUserId: guard.user.id,
+                authOptions: {
+                    userRole: guard.user.role,
+                    allowAdminBypass: true,
+                },
+            });
+            return NextResponse.json({ success: true, data: availability });
+        } catch (error) {
+            if (error instanceof ValidationError) {
+                return NextResponse.json({ success: false, error: error.message }, { status: 400 });
+            }
+            if (error instanceof AuthorizationError) {
+                const status = error.code === "NOT_FOUND" ? 404 : 403;
+                return NextResponse.json(
+                    {
+                        success: false,
+                        error: error.code === "NOT_FOUND" ? "Task not found" : "Forbidden",
+                    },
+                    { status }
+                );
+            }
+            console.error("GET /api/tasks/[id]/request-execution error", error);
+            return NextResponse.json(
+                { success: false, error: "Failed to load execution availability" },
+                { status: 500 }
+            );
+        }
+    });
 }
 
 export async function POST(req: NextRequest, context: RouteContext) {

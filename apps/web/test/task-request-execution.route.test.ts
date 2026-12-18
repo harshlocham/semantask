@@ -44,13 +44,16 @@ jest.mock("@semantask/services/organization-errors", () => {
 });
 
 const requestTaskExecution = jest.fn();
+const getTaskExecutionRequestAvailability = jest.fn();
 
 jest.mock("@semantask/services/task-execution-request.service", () => ({
     requestTaskExecution: (...args: unknown[]) => requestTaskExecution(...args),
+    getTaskExecutionRequestAvailability: (...args: unknown[]) => getTaskExecutionRequestAvailability(...args),
 }));
 
 import { requireAuthUser } from "@/lib/utils/auth/requireAuthUser";
-import { POST } from "../app/api/tasks/[id]/request-execution/route";
+import { ConflictError } from "@semantask/services/organization-errors";
+import { GET, POST } from "../app/api/tasks/[id]/request-execution/route";
 
 const user = {
     id: "507f1f77bcf86cd799439011",
@@ -138,5 +141,73 @@ describe("POST /api/tasks/[id]/request-execution", () => {
             { params: Promise.resolve({ id: "507f1f77bcf86cd799439012" }) }
         );
         expect(response.status).toBe(403);
+    });
+
+    it("returns 409 with the reason when the workspace is suggest_only", async () => {
+        requestTaskExecution.mockRejectedValue(
+            new ConflictError("AI tools are off in this workspace (execution mode: suggest only), so execution cannot be requested.")
+        );
+
+        const response = await POST(
+            new Request("http://localhost/api/tasks/507f1f77bcf86cd799439012/request-execution", {
+                method: "POST",
+                body: "{}",
+            }) as never,
+            { params: Promise.resolve({ id: "507f1f77bcf86cd799439012" }) }
+        );
+        expect(response.status).toBe(409);
+        const body = await response.json();
+        expect(body.error).toMatch(/suggest only/);
+    });
+});
+
+describe("GET /api/tasks/[id]/request-execution", () => {
+    const get = () =>
+        GET(
+            new Request("http://localhost/api/tasks/507f1f77bcf86cd799439012/request-execution") as never,
+            { params: Promise.resolve({ id: "507f1f77bcf86cd799439012" }) }
+        );
+
+    beforeEach(() => {
+        jest.clearAllMocks();
+        (requireAuthUser as jest.Mock).mockResolvedValue({ user, response: null });
+    });
+
+    it("returns 401 when unauthenticated", async () => {
+        (requireAuthUser as jest.Mock).mockResolvedValue({
+            user: null,
+            response: NextResponse.json({ error: "Unauthorized" }, { status: 401 }),
+        });
+
+        const response = await get();
+        expect(response.status).toBe(401);
+        expect(getTaskExecutionRequestAvailability).not.toHaveBeenCalled();
+    });
+
+    it("returns whether the task's workspace accepts a request", async () => {
+        getTaskExecutionRequestAvailability.mockResolvedValue({
+            executionMode: "suggest_only",
+            canRequest: false,
+            workspace: "organization",
+        });
+
+        const response = await get();
+        expect(response.status).toBe(200);
+        await expect(response.json()).resolves.toEqual({
+            success: true,
+            data: { executionMode: "suggest_only", canRequest: false, workspace: "organization" },
+        });
+        expect(getTaskExecutionRequestAvailability).toHaveBeenCalledWith(
+            expect.objectContaining({ taskId: "507f1f77bcf86cd799439012", actorUserId: user.id })
+        );
+    });
+
+    it("returns 403 without the mode when unauthorized", async () => {
+        getTaskExecutionRequestAvailability.mockRejectedValue(new MockAuthorizationError("FORBIDDEN", "Forbidden"));
+
+        const response = await get();
+        expect(response.status).toBe(403);
+        const body = await response.json();
+        expect(body).not.toHaveProperty("data");
     });
 });

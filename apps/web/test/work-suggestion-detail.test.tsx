@@ -2,9 +2,19 @@
  * @jest-environment jsdom
  */
 import React from "react";
-import { describe, expect, it, jest } from "@jest/globals";
+import { beforeEach, describe, expect, it, jest } from "@jest/globals";
 import { fireEvent, render, screen } from "@testing-library/react";
 import type { WorkSuggestionRecord } from "@semantask/types";
+
+const mockExecutionAvailability: {
+    loading: boolean;
+    blockedMessage: string | null;
+    executionMode: string | null;
+} = { loading: false, blockedMessage: null, executionMode: "require_approval" };
+jest.mock("@/hooks/useTaskExecutionAvailability", () => ({
+    useTaskExecutionAvailability: () => mockExecutionAvailability,
+}));
+
 import { WorkSuggestionDetailView } from "@/components/work-suggestions/work-suggestion-detail";
 
 function buildSuggestion(overrides: Partial<WorkSuggestionRecord> = {}): WorkSuggestionRecord {
@@ -33,6 +43,12 @@ function buildSuggestion(overrides: Partial<WorkSuggestionRecord> = {}): WorkSug
 }
 
 describe("WorkSuggestionDetailView", () => {
+    beforeEach(() => {
+        mockExecutionAvailability.loading = false;
+        mockExecutionAvailability.blockedMessage = null;
+        mockExecutionAvailability.executionMode = "require_approval";
+    });
+
     it("shows loading state", () => {
         render(
             <WorkSuggestionDetailView
@@ -149,5 +165,46 @@ describe("WorkSuggestionDetailView", () => {
         expect(screen.getByText(/separate from accepting a suggestion/i)).toBeInTheDocument();
         fireEvent.click(screen.getByTestId("suggestion-allow-ai-tools"));
         expect(onAllowAiTools).toHaveBeenCalledTimes(1);
+    });
+
+    it("disables Allow AI tools with the reason when the workspace is suggest_only", () => {
+        mockExecutionAvailability.blockedMessage = "AI tools are off in personal workspaces (Suggest only).";
+        mockExecutionAvailability.executionMode = "suggest_only";
+        const onAllowAiTools = jest.fn(async () => undefined);
+        render(
+            <WorkSuggestionDetailView
+                loading={false}
+                errorStatus={null}
+                errorMessage={null}
+                suggestion={buildSuggestion({
+                    status: "converted",
+                    convertedTaskId: "task-1",
+                })}
+                onAllowAiTools={onAllowAiTools}
+            />
+        );
+        expect(screen.getByTestId("suggestion-allow-ai-tools")).toBeDisabled();
+        expect(screen.getByTestId("suggestion-allow-ai-tools-blocked")).toHaveTextContent(
+            "AI tools are off in personal workspaces (Suggest only)."
+        );
+        fireEvent.click(screen.getByTestId("suggestion-allow-ai-tools"));
+        expect(onAllowAiTools).not.toHaveBeenCalled();
+    });
+
+    it("keeps Allow AI tools disabled while the lookup is in flight", () => {
+        mockExecutionAvailability.loading = true;
+        render(
+            <WorkSuggestionDetailView
+                loading={false}
+                errorStatus={null}
+                errorMessage={null}
+                suggestion={buildSuggestion({
+                    status: "converted",
+                    convertedTaskId: "task-1",
+                })}
+                onAllowAiTools={jest.fn(async () => undefined)}
+            />
+        );
+        expect(screen.getByTestId("suggestion-allow-ai-tools")).toBeDisabled();
     });
 });

@@ -62,6 +62,11 @@ side effects under `suggest_only`.
    - Ingress skip: only a not-yet-approved `explicitManagerRequest` skips
      suggest_only ingress fail-closed, to reach approval. An approved re-entry
      (`humanApprovedExecution`) is stopped at ingress under suggest_only.
+   - `requestTaskExecution` refuses a new request under suggest_only
+     (`ConflictError`, 409) before creating a row, since its approval could only
+     end in a block. `getTaskExecutionRequestAvailability` (behind
+     `GET /api/tasks/:id/request-execution`) tells the UI to disable the action.
+     Both resolve the mode with the same helper, so they cannot disagree.
    - A reviewer's approval of an explicit manager request (`approvedTaskActionId`
      plus `approvedExplicitManagerRequest`, both set only by
      `processTaskExecutionApproved`) satisfies `approval_required`, including the

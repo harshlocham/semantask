@@ -1,4 +1,5 @@
 import mongoose, { Types } from "mongoose";
+import type { ExecutionMode } from "@semantask/types";
 import { connectToDatabase } from "@semantask/db";
 import TaskModel, { type ITask } from "@semantask/db/models/Task";
 import type { ITaskAction } from "@semantask/db/models/TaskAction";
@@ -34,6 +35,78 @@ export type RequestTaskExecutionInput = {
     reason?: string;
     authOptions?: ConversationAccessOptions;
 };
+
+export const SUGGEST_ONLY_REQUEST_REFUSED_MESSAGE =
+    "AI tools are off in this workspace (execution mode: suggest only), so execution cannot be requested.";
+
+/**
+ * Workspace execution mode for a task, resolved the same way the worker does:
+ * organization policy, then the grandfather list, then DEFAULT_EXECUTION_MODE.
+ */
+async function resolveTaskExecutionMode(organizationId: string | null): Promise<ExecutionMode> {
+    const orgPolicy = organizationId ? await getOrganizationPolicy(organizationId) : null;
+    return getEffectiveExecutionMode({
+        organizationId,
+        executionMode: orgPolicy?.executionMode ?? null,
+    });
+}
+
+/**
+ * Under suggest_only the worker stops an approved request before it runs and
+ * ToolExecutor denies every tool, so a request could only end in a block
+ * (ADR-005). Refuse it up front instead of creating a dead-end approval.
+ */
+export function canRequestExecutionInMode(executionMode: ExecutionMode): boolean {
+    return executionMode !== "suggest_only";
+}
+
+export type TaskExecutionRequestAvailability = {
+    executionMode: ExecutionMode;
+    canRequest: boolean;
+    /** Personal workspaces take DEFAULT_EXECUTION_MODE; only orgs have a policy to change. */
+    workspace: "organization" | "personal";
+};
+
+export type GetTaskExecutionRequestAvailabilityInput = {
+    taskId: string;
+    actorUserId: string;
+    authOptions?: ConversationAccessOptions;
+};
+
+/**
+ * Whether `requestTaskExecution` would accept a request for this task, for the
+ * UI. Same authorization as the request itself, so it reveals nothing more.
+ */
+export async function getTaskExecutionRequestAvailability(
+    input: GetTaskExecutionRequestAvailabilityInput
+): Promise<TaskExecutionRequestAvailability> {
+    if (!isValidObjectId(input.taskId) || !isValidObjectId(input.actorUserId)) {
+        throw new ValidationError("taskId and actorUserId must be valid ObjectIds");
+    }
+
+    await connectToDatabase();
+
+    const task = await TaskModel.findById(toObjectId(input.taskId)).exec();
+    if (!task) {
+        throw new AuthorizationError("NOT_FOUND", "Task not found");
+    }
+
+    const conversationId = task.conversationId.toString();
+    const organizationId = task.organizationId ? task.organizationId.toString() : null;
+
+    await assertCanDecideTaskExecutionApproval(
+        input.actorUserId,
+        { conversationId, organizationId },
+        input.authOptions
+    );
+
+    const executionMode = await resolveTaskExecutionMode(organizationId);
+    return {
+        executionMode,
+        canRequest: canRequestExecutionInMode(executionMode),
+        workspace: organizationId ? "organization" : "personal",
+    };
+}
 
 export type RequestTaskExecutionResult = {
     taskAction: ITaskAction;
@@ -76,6 +149,11 @@ export async function requestTaskExecution(
         input.authOptions
     );
 
+    const executionMode = await resolveTaskExecutionMode(organizationId);
+    if (!canRequestExecutionInMode(executionMode)) {
+        throw new ConflictError(SUGGEST_ONLY_REQUEST_REFUSED_MESSAGE);
+    }
+
     const existingInFlight = await getInFlightExplicitRequestTaskAction(input.taskId);
     if (existingInFlight) {
         return {
@@ -84,12 +162,6 @@ export async function requestTaskExecution(
             alreadyPending: true,
         };
     }
-
-    const orgPolicy = organizationId ? await getOrganizationPolicy(organizationId) : null;
-    const executionMode = getEffectiveExecutionMode({
-        organizationId,
-        executionMode: orgPolicy?.executionMode ?? null,
-    });
 
     const parameters: Record<string, unknown> = {
         titleHint: task.title,
