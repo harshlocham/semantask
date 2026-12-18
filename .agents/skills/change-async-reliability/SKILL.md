@@ -96,6 +96,10 @@ create duplicate external side effects, per ADR-002.
 - Per-event Redis processed-key prefix/format: verify in `apps/task-worker/index.ts`
   at edit time (do not hardcode from memory).
 - Unique `TaskAction.idempotencyKey` participates in tool replay protection.
+- The retry scheduler also runs `recoverStrandedRetriesOnce`: it re-enqueues
+  retries that the old scanner deadlock left `ready`/`queued` with no outbox
+  event (`lastRetryAt < nextRetryAt`), if due within
+  `STRANDED_RETRY_MAX_AGE_MS`, and only logs older ones.
 
 ## Rules
 
