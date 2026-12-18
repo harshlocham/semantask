@@ -79,6 +79,12 @@ async function revertRetryClaim(
     ).exec();
 }
 
+/**
+ * Writes the retry's outbox event and moves the task's FSM to `queued`. Inside
+ * the scanner's transaction every write must pass `session`: the claim already
+ * holds this task's document lock, so a write outside the transaction waits on
+ * it until MongoDB aborts the transaction and the outbox event is lost.
+ */
 async function enqueueRetryForCandidate(
     candidate: ITask,
     workerId: string,
@@ -93,6 +99,24 @@ async function enqueueRetryForCandidate(
         payload: buildRetryPayload(candidate),
         session,
     });
+
+    await emitRetryDueShadowState({
+        taskId: candidate._id.toString(),
+        queuedAt: now.toISOString(),
+        workerId,
+        source: "runRetryScannerOnce",
+        session,
+    });
+}
+
+/**
+ * Audit row for an enqueued retry, written after the enqueue commits. It stays
+ * out of the transaction because a duplicate key aborts a transaction, and rows
+ * left behind by aborted scans would otherwise block that retry for good. The
+ * retry is already enqueued, so a failure here is logged, not thrown.
+ */
+async function recordRetryEnqueued(candidate: ITask, workerId: string): Promise<void> {
+    const retryCount = candidate.retryCount ?? 0;
 
     await taskRepo.createTaskAction({
         taskId: candidate._id.toString(),
@@ -112,7 +136,12 @@ async function enqueueRetryForCandidate(
     }).catch((error: unknown) => {
         const maybeMongo = error as { code?: number };
         if (maybeMongo?.code !== 11000) {
-            throw error;
+            console.error("task-worker retry.audit_failed", {
+                workerId,
+                taskId: candidate._id.toString(),
+                retryCount,
+                error: error instanceof Error ? error.message : String(error),
+            });
         }
     });
 
@@ -122,19 +151,16 @@ async function enqueueRetryForCandidate(
         retryCount,
         runId: candidate.executionRunId ?? null,
     });
-
-    await emitRetryDueShadowState({
-        taskId: candidate._id.toString(),
-        queuedAt: now.toISOString(),
-        workerId,
-        source: "runRetryScannerOnce",
-    });
 }
 
-async function promoteAndEnqueueRetry(workerId: string, now: Date, session?: mongoose.ClientSession): Promise<number> {
+async function promoteAndEnqueueRetry(
+    workerId: string,
+    now: Date,
+    session?: mongoose.ClientSession,
+): Promise<ITask | null> {
     const candidate = await claimRetryCandidate(now, session);
     if (!candidate) {
-        return 0;
+        return null;
     }
 
     try {
@@ -157,7 +183,7 @@ async function promoteAndEnqueueRetry(workerId: string, now: Date, session?: mon
         throw error;
     }
 
-    return 1;
+    return candidate;
 }
 
 export async function runRetryScannerOnce(workerId: string): Promise<number> {
@@ -171,7 +197,9 @@ export async function runRetryScannerOnce(workerId: string): Promise<number> {
         let totalEnqueued = 0;
 
         for (let i = 0; i < batchSize; i += 1) {
-            let enqueued = 0;
+            // withTransaction may run the callback more than once; only the
+            // attempt that commits decides what was enqueued.
+            let enqueued = null as ITask | null;
 
             try {
                 await session.withTransaction(async () => {
@@ -185,11 +213,12 @@ export async function runRetryScannerOnce(workerId: string): Promise<number> {
                 enqueued = await promoteAndEnqueueRetry(workerId, now);
             }
 
-            if (enqueued === 0) {
+            if (!enqueued) {
                 break;
             }
 
-            totalEnqueued += enqueued;
+            await recordRetryEnqueued(enqueued, workerId);
+            totalEnqueued += 1;
         }
 
         if (totalEnqueued > 0) {
