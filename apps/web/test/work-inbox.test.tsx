@@ -15,6 +15,7 @@ const getOrganizationMembers = jest.fn();
 const listOrganizations = jest.fn();
 const decideTaskApproval = jest.fn();
 const requestTaskExecutionApi = jest.fn();
+const getTaskExecutionAvailabilityApi = jest.fn();
 const getWorkSuggestion = jest.fn();
 const refreshConversation = jest.fn(async () => undefined);
 
@@ -39,6 +40,7 @@ jest.mock("@/lib/utils/api", () => ({
     listOrganizations: (...args: unknown[]) => listOrganizations(...args),
     decideTaskApproval: (...args: unknown[]) => decideTaskApproval(...args),
     requestTaskExecutionApi: (...args: unknown[]) => requestTaskExecutionApi(...args),
+    getTaskExecutionAvailabilityApi: (...args: unknown[]) => getTaskExecutionAvailabilityApi(...args),
     getWorkSuggestion: (...args: unknown[]) => getWorkSuggestion(...args),
 }));
 
@@ -102,6 +104,8 @@ describe("WorkInboxView", () => {
         listOrganizations.mockReset();
         decideTaskApproval.mockReset();
         requestTaskExecutionApi.mockReset();
+        getTaskExecutionAvailabilityApi.mockReset();
+        getTaskExecutionAvailabilityApi.mockResolvedValue({ executionMode: "require_approval", canRequest: true, workspace: "organization" });
         getWorkSuggestion.mockReset();
         refreshConversation.mockClear();
         mockInboxSearch.value = "";
@@ -232,7 +236,10 @@ describe("WorkInboxView", () => {
         });
 
         expect(requestTaskExecutionApi).not.toHaveBeenCalled();
-        fireEvent.click(await screen.findByTestId("suggestion-allow-ai-tools"));
+        const allow = await screen.findByTestId("suggestion-allow-ai-tools");
+        await waitFor(() => expect(allow).toBeEnabled());
+        expect(getTaskExecutionAvailabilityApi).toHaveBeenCalledWith("task-1");
+        fireEvent.click(allow);
 
         await waitFor(() => {
             expect(requestTaskExecutionApi).toHaveBeenCalledWith("task-1", {
@@ -241,6 +248,37 @@ describe("WorkInboxView", () => {
         });
         expect(acceptWorkSuggestionApi).not.toHaveBeenCalled();
         expect(decideTaskApproval).not.toHaveBeenCalled();
+    });
+
+    it("disables Allow AI tools and says why when the workspace is suggest_only", async () => {
+        window.localStorage.setItem("semantask.activeOrganizationId", "507f1f77bcf86cd799439015");
+        listWorkSuggestions.mockResolvedValue({
+            items: [
+                buildSuggestion({
+                    status: "converted",
+                    convertedTaskId: "task-1",
+                }),
+            ],
+            pagination: { page: 1, limit: 20, total: 1, totalPages: 1 },
+        });
+        getTaskExecutionAvailabilityApi.mockResolvedValue({
+            executionMode: "suggest_only",
+            canRequest: false,
+            workspace: "organization",
+        });
+
+        renderWithQuery(<WorkInboxView />);
+        fireEvent.change(await screen.findByTestId("work-inbox-status"), {
+            target: { value: "converted" },
+        });
+
+        expect(await screen.findByTestId("suggestion-allow-ai-tools-blocked")).toHaveTextContent(
+            "AI tools are off in this workspace (Suggest only)"
+        );
+        const allow = screen.getByTestId("suggestion-allow-ai-tools");
+        expect(allow).toBeDisabled();
+        fireEvent.click(allow);
+        expect(requestTaskExecutionApi).not.toHaveBeenCalled();
     });
 
     it("highlights the row matching ?suggestion=", async () => {

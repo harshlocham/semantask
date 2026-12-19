@@ -15,9 +15,11 @@ jest.mock("../authorization.service", () => ({
     assertCanDecideTaskExecutionApproval: jest.fn<any>().mockResolvedValue(undefined),
 }));
 
+const getOrganizationPolicy = jest.fn<any>();
+const getEffectiveExecutionMode = jest.fn<any>();
 jest.mock("../organization-policy.service", () => ({
-    getOrganizationPolicy: jest.fn<any>().mockResolvedValue(null),
-    getEffectiveExecutionMode: () => "suggest_only",
+    getOrganizationPolicy: (...args: unknown[]) => getOrganizationPolicy(...args),
+    getEffectiveExecutionMode: (...args: unknown[]) => getEffectiveExecutionMode(...args),
 }));
 
 const createTaskAction = jest.fn<any>();
@@ -37,7 +39,13 @@ jest.mock("../task-execution-enqueue.service", () => ({
     enqueueTaskExecutionRequested: (...args: unknown[]) => enqueueTaskExecutionRequested(...args),
 }));
 
-import { requestTaskExecution } from "../task-execution-request.service";
+import { assertCanDecideTaskExecutionApproval } from "../authorization.service";
+import { ConflictError } from "../organization-errors";
+import {
+    getTaskExecutionRequestAvailability,
+    requestTaskExecution,
+    SUGGEST_ONLY_REQUEST_REFUSED_MESSAGE,
+} from "../task-execution-request.service";
 
 const taskId = new Types.ObjectId().toString();
 const actorUserId = new Types.ObjectId().toString();
@@ -62,6 +70,8 @@ beforeEach(() => {
     getInFlightExplicitRequestTaskAction.mockResolvedValue(null);
     countSettledExplicitRequestTaskActions.mockResolvedValue(0);
     enqueueTaskExecutionRequested.mockResolvedValue({ enqueued: true, blocked: false });
+    getOrganizationPolicy.mockResolvedValue(null);
+    getEffectiveExecutionMode.mockReturnValue("require_approval");
 });
 
 describe("requestTaskExecution", () => {
@@ -144,5 +154,67 @@ describe("requestTaskExecution", () => {
         await expect(requestTaskExecution({ taskId, actorUserId })).rejects.toThrow("dup");
         expect(createTaskAction).toHaveBeenCalledTimes(2);
         expect(enqueueTaskExecutionRequested).not.toHaveBeenCalled();
+    });
+});
+
+describe("requestTaskExecution under suggest_only", () => {
+    it("refuses before creating a request row, since an approval could only end in a block", async () => {
+        getEffectiveExecutionMode.mockReturnValue("suggest_only");
+
+        const attempt = requestTaskExecution({ taskId, actorUserId });
+
+        await expect(attempt).rejects.toBeInstanceOf(ConflictError);
+        await expect(attempt).rejects.toThrow(SUGGEST_ONLY_REQUEST_REFUSED_MESSAGE);
+        expect(createTaskAction).not.toHaveBeenCalled();
+        expect(enqueueTaskExecutionRequested).not.toHaveBeenCalled();
+    });
+
+    it("checks authorization before revealing the workspace mode", async () => {
+        getEffectiveExecutionMode.mockReturnValue("suggest_only");
+        (assertCanDecideTaskExecutionApproval as jest.Mock<any>).mockRejectedValueOnce(new Error("forbidden"));
+
+        await expect(requestTaskExecution({ taskId, actorUserId })).rejects.toThrow("forbidden");
+        expect(getEffectiveExecutionMode).not.toHaveBeenCalled();
+    });
+
+    it("uses the organization's policy mode, not the env default", async () => {
+        const organizationId = new Types.ObjectId();
+        taskFindById.mockReturnValue(exec({ ...task, organizationId }));
+        getOrganizationPolicy.mockResolvedValue({ executionMode: "suggest_only" });
+        getEffectiveExecutionMode.mockImplementation((args: any) => args.executionMode ?? "auto_execute");
+
+        await expect(requestTaskExecution({ taskId, actorUserId })).rejects.toBeInstanceOf(ConflictError);
+        expect(getOrganizationPolicy).toHaveBeenCalledWith(organizationId.toString());
+    });
+});
+
+describe("getTaskExecutionRequestAvailability", () => {
+    it("reports a personal suggest_only workspace as unable to request", async () => {
+        getEffectiveExecutionMode.mockReturnValue("suggest_only");
+
+        await expect(getTaskExecutionRequestAvailability({ taskId, actorUserId })).resolves.toEqual({
+            executionMode: "suggest_only",
+            canRequest: false,
+            workspace: "personal",
+        });
+        expect(assertCanDecideTaskExecutionApproval).toHaveBeenCalled();
+    });
+
+    it("reports an organization that requires approval as able to request", async () => {
+        taskFindById.mockReturnValue(exec({ ...task, organizationId: new Types.ObjectId() }));
+        getEffectiveExecutionMode.mockReturnValue("require_approval");
+
+        await expect(getTaskExecutionRequestAvailability({ taskId, actorUserId })).resolves.toEqual({
+            executionMode: "require_approval",
+            canRequest: true,
+            workspace: "organization",
+        });
+    });
+
+    it("does not reveal the mode to a user who cannot decide approvals", async () => {
+        (assertCanDecideTaskExecutionApproval as jest.Mock<any>).mockRejectedValueOnce(new Error("forbidden"));
+
+        await expect(getTaskExecutionRequestAvailability({ taskId, actorUserId })).rejects.toThrow("forbidden");
+        expect(getEffectiveExecutionMode).not.toHaveBeenCalled();
     });
 });

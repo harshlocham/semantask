@@ -10,6 +10,7 @@ const getTask = jest.fn();
 const requestTaskExecutionApi = jest.fn();
 const authenticatedFetch = jest.fn();
 const answerTaskClarificationApi = jest.fn();
+const getTaskExecutionAvailabilityApi = jest.fn();
 
 class ApiHttpError extends Error {
     status: number;
@@ -26,6 +27,7 @@ jest.mock("@/lib/utils/api", () => ({
     requestTaskExecutionApi: (...args: unknown[]) => requestTaskExecutionApi(...args),
     authenticatedFetch: (...args: unknown[]) => authenticatedFetch(...args),
     answerTaskClarificationApi: (...args: unknown[]) => answerTaskClarificationApi(...args),
+    getTaskExecutionAvailabilityApi: (...args: unknown[]) => getTaskExecutionAvailabilityApi(...args),
 }));
 
 import { WorkTaskDetailView } from "@/components/work/work-task-detail";
@@ -98,6 +100,8 @@ describe("WorkTaskDetailView", () => {
         requestTaskExecutionApi.mockReset();
         authenticatedFetch.mockReset();
         answerTaskClarificationApi.mockReset();
+        getTaskExecutionAvailabilityApi.mockReset();
+        getTaskExecutionAvailabilityApi.mockResolvedValue({ executionMode: "require_approval", canRequest: true, workspace: "organization" });
     });
 
     it("renders owner, derived status, source, and timeline", async () => {
@@ -142,13 +146,58 @@ describe("WorkTaskDetailView", () => {
         requestTaskExecutionApi.mockResolvedValue({ enqueued: true });
 
         render(<WorkTaskDetailView taskId="task-1" />);
-        fireEvent.click(await screen.findByTestId("work-task-retry"));
+        const retry = await screen.findByTestId("work-task-retry");
+        await waitFor(() => expect(retry).toBeEnabled());
+        fireEvent.click(retry);
 
         await waitFor(() => {
             expect(requestTaskExecutionApi).toHaveBeenCalledWith("task-1", {
                 reason: "Retry failed execution.",
             });
         });
+    });
+
+    it("disables Retry and says why when the workspace is suggest_only", async () => {
+        getTask.mockResolvedValue(
+            buildTask({
+                coordinationStatus: "OPEN",
+                executionActions: [
+                    {
+                        _id: "action-1",
+                        taskId: "task-1",
+                        conversationId: "conv-1",
+                        actorType: "agent",
+                        actorId: null,
+                        actionType: "send_email",
+                        toolName: "send_email",
+                        messageId: null,
+                        parameters: {},
+                        executionState: "failed",
+                        summary: "Send failed",
+                        error: "SMTP timeout",
+                        patch: { before: null, after: null },
+                        reason: "failed",
+                        idempotencyKey: "idem-1",
+                        createdAt: "2026-08-26T10:00:00.000Z",
+                    },
+                ],
+            })
+        );
+        getTaskExecutionAvailabilityApi.mockResolvedValue({
+            executionMode: "suggest_only",
+            canRequest: false,
+            workspace: "organization",
+        });
+
+        render(<WorkTaskDetailView taskId="task-1" />);
+
+        expect(await screen.findByTestId("work-task-retry-blocked")).toHaveTextContent(
+            "An organization admin can change the execution mode."
+        );
+        const retry = screen.getByTestId("work-task-retry");
+        expect(retry).toBeDisabled();
+        fireEvent.click(retry);
+        expect(requestTaskExecutionApi).not.toHaveBeenCalled();
     });
 
     it("shows the agent's question and sends the answer", async () => {

@@ -9,6 +9,7 @@ import { Input } from "@/components/ui/input";
 import { UserChip } from "@/components/people/user-chip";
 import { PriorityBadge } from "@/components/work-suggestions/priority-badge";
 import { boardTaskHref, conversationMessageHref } from "@/lib/work-links";
+import { useTaskExecutionAvailability } from "@/hooks/useTaskExecutionAvailability";
 import {
     answerTaskClarificationApi,
     ApiHttpError,
@@ -116,6 +117,7 @@ export function WorkTaskDetailView({ taskId }: { taskId: string }) {
         .filter((action) => action.executionState)
         .at(-1);
     const failed = latestExecution?.executionState === "failed";
+    const retryAvailability = useTaskExecutionAvailability(failed ? task?._id : null);
     const pendingQuestion = task?.status === "waiting_for_input" && task.clarification && !task.clarification.reply
         ? task.clarification.question
         : null;
@@ -362,11 +364,16 @@ export function WorkTaskDetailView({ taskId }: { taskId: string }) {
                                 size="sm"
                                 className="mt-3 h-8 w-full"
                                 onClick={() => void retry()}
-                                disabled={acting}
+                                disabled={acting || retryAvailability.loading || Boolean(retryAvailability.blockedMessage)}
                                 data-testid="work-task-retry"
                             >
                                 Retry
                             </Button>
+                        ) : null}
+                        {failed && retryAvailability.blockedMessage ? (
+                            <p className="mt-2 text-[11px] text-muted-foreground" data-testid="work-task-retry-blocked">
+                                {retryAvailability.blockedMessage}
+                            </p>
                         ) : null}
                         <p className="mt-2 text-[11px] text-muted-foreground">
                             Run status is separate from coordination.

@@ -9,6 +9,7 @@ import type { WorkSuggestionRecord } from "@semantask/types";
 const acceptWorkSuggestionApi = jest.fn();
 const dismissWorkSuggestionApi = jest.fn();
 const requestTaskExecutionApi = jest.fn();
+const getTaskExecutionAvailabilityApi = jest.fn();
 const applySuggestion = jest.fn();
 const push = jest.fn();
 
@@ -20,6 +21,7 @@ jest.mock("@/lib/utils/api", () => ({
     acceptWorkSuggestionApi: (...args: unknown[]) => acceptWorkSuggestionApi(...args),
     dismissWorkSuggestionApi: (...args: unknown[]) => dismissWorkSuggestionApi(...args),
     requestTaskExecutionApi: (...args: unknown[]) => requestTaskExecutionApi(...args),
+    getTaskExecutionAvailabilityApi: (...args: unknown[]) => getTaskExecutionAvailabilityApi(...args),
 }));
 
 jest.mock("@/store/work-suggestion-store", () => {
@@ -62,6 +64,8 @@ describe("ConversationSuggestionCard", () => {
         acceptWorkSuggestionApi.mockReset();
         dismissWorkSuggestionApi.mockReset();
         requestTaskExecutionApi.mockReset();
+        getTaskExecutionAvailabilityApi.mockReset();
+        getTaskExecutionAvailabilityApi.mockResolvedValue({ executionMode: "require_approval", canRequest: true, workspace: "organization" });
         applySuggestion.mockReset();
         push.mockReset();
     });
@@ -135,7 +139,9 @@ describe("ConversationSuggestionCard", () => {
         expect(screen.queryByTestId("conversation-suggestion-accept")).toBeNull();
         expect(screen.getByTestId("conversation-suggestion-tools")).toHaveTextContent("Send email");
 
-        fireEvent.click(screen.getByTestId("conversation-suggestion-review-action"));
+        const review = screen.getByTestId("conversation-suggestion-review-action");
+        await waitFor(() => expect(review).toBeEnabled());
+        fireEvent.click(review);
 
         await waitFor(() => {
             expect(requestTaskExecutionApi).toHaveBeenCalledWith("task-9", {
@@ -143,5 +149,53 @@ describe("ConversationSuggestionCard", () => {
             });
         });
         expect(push).toHaveBeenCalledWith("/inbox/approvals");
+    });
+
+    it("disables Review action and says why when the workspace is suggest_only", async () => {
+        getTaskExecutionAvailabilityApi.mockResolvedValue({
+            executionMode: "suggest_only",
+            canRequest: false,
+            workspace: "personal",
+        });
+
+        render(
+            <ConversationSuggestionCard
+                suggestion={buildSuggestion({
+                    status: "converted",
+                    convertedTaskId: "task-9",
+                })}
+            />
+        );
+
+        expect(await screen.findByTestId("conversation-suggestion-tools-blocked")).toHaveTextContent(
+            "AI tools are off in personal workspaces (Suggest only)."
+        );
+        const review = screen.getByTestId("conversation-suggestion-review-action");
+        expect(review).toBeDisabled();
+        fireEvent.click(review);
+        expect(requestTaskExecutionApi).not.toHaveBeenCalled();
+        expect(getTaskExecutionAvailabilityApi).toHaveBeenCalledWith("task-9");
+    });
+
+    it("does not look up execution for a suggestion that is still proposed", () => {
+        render(<ConversationSuggestionCard suggestion={buildSuggestion()} />);
+        expect(getTaskExecutionAvailabilityApi).not.toHaveBeenCalled();
+    });
+
+    it("leaves Review action enabled when the lookup fails, since the server still decides", async () => {
+        getTaskExecutionAvailabilityApi.mockRejectedValue(new Error("network"));
+
+        render(
+            <ConversationSuggestionCard
+                suggestion={buildSuggestion({
+                    status: "converted",
+                    convertedTaskId: "task-9",
+                })}
+            />
+        );
+
+        const review = screen.getByTestId("conversation-suggestion-review-action");
+        await waitFor(() => expect(review).toBeEnabled());
+        expect(screen.queryByTestId("conversation-suggestion-tools-blocked")).toBeNull();
     });
 });

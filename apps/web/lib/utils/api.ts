@@ -2,6 +2,7 @@ import type {
     BoardStatus,
     ClientConversation,
     ClientUser,
+    ExecutionMode,
     TaskPriority,
     TaskRecord,
     UIMessage,
@@ -442,6 +443,26 @@ export async function getTaskApprovals(options?: {
     }
     const query = params.toString() ? `?${params.toString()}` : "";
     return request<TaskApprovalsResponse>(`/api/task-approvals${query}`);
+}
+
+export type TaskExecutionAvailability = {
+    executionMode: ExecutionMode;
+    /** False under suggest_only: the server refuses the request. */
+    canRequest: boolean;
+    workspace: "organization" | "personal";
+};
+
+/** Whether "Allow AI tools" / retry would be accepted for this task. */
+export async function getTaskExecutionAvailabilityApi(
+    taskId: string
+): Promise<TaskExecutionAvailability> {
+    const payload = await request<{ success?: boolean; data?: TaskExecutionAvailability }>(
+        `/api/tasks/${encodeURIComponent(taskId)}/request-execution`
+    );
+    if (!payload?.data || typeof payload.data.canRequest !== "boolean") {
+        throw new ApiHttpError(500, "Invalid execution availability response");
+    }
+    return payload.data;
 }
 
 export async function requestTaskExecutionApi(
