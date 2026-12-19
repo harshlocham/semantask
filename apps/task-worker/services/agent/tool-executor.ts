@@ -6,7 +6,7 @@ import TaskActionModel from "@semantask/db/models/TaskAction";
 import { logExecution } from "../execution-logger.js";
 import { withSpan } from "@semantask/observability";
 import { resolveToolParameters } from "../resolve-tool-params.js";
-import { matchesApprovedToolCall } from "../approved-tool-call.js";
+import { matchesApprovedToolCall, type ApprovedToolCall } from "../approved-tool-call.js";
 import {
     applyPromptGuardDecision,
     resolvePromptGuardMode,
@@ -130,8 +130,70 @@ export class ToolExecutor {
         };
     }
 
+    /**
+     * A reviewer approved one call. Once that call has run and failed, the
+     * approval is used up: the failure may have been ambiguous (the provider
+     * may have acted before reporting an error), so only a fresh approval may
+     * authorize another attempt. Autonomous runs keep retrying as before.
+     */
+    private approvedCallAlreadyFailedResult(
+        payload: ExecutionActionRecord,
+        approvedToolCall: ApprovedToolCall,
+        previousError: string | null | undefined
+    ): ActionExecutionResult {
+        const detail = previousError ? `: ${previousError}` : "";
+        const message = `The approved ${payload.toolName} call already ran and failed${detail}. Request approval again to retry it.`;
+        return {
+            summary: message,
+            adapterSuccess: false,
+            evidence: {
+                toolName: payload.toolName,
+                idempotentReplay: true,
+                reason: "APPROVED_CALL_ALREADY_FAILED",
+                approvedTaskActionId: approvedToolCall.taskActionId,
+            },
+            error: message,
+        };
+    }
+
+    private isApprovedRetryBlocked(result: ActionExecutionResult): boolean {
+        const evidence = result.evidence as Record<string, unknown> | null | undefined;
+        return evidence?.reason === "APPROVED_CALL_ALREADY_FAILED";
+    }
+
+    private async recordApprovedRetryBlocked(
+        payload: ExecutionActionRecord,
+        approvedToolCall: ApprovedToolCall,
+        result: ActionExecutionResult,
+        actorId: string | null | undefined,
+        organizationId: string | null,
+        runId: string | null | undefined
+    ): Promise<void> {
+        logExecution("warn", {
+            event: "execution.approval.retry_blocked",
+            workerId: this.ctx.workerId,
+            runId: runId ?? undefined,
+            taskId: payload.taskId,
+            toolName: payload.toolName,
+            approvedTaskActionId: approvedToolCall.taskActionId,
+        });
+        await appendExecutionAudit({
+            taskId: payload.taskId,
+            conversationId: payload.conversationId,
+            organizationId,
+            actorId: actorId ?? null,
+            runId,
+            toolName: payload.toolName,
+            action: "denied",
+            parameters: payload.parameters ?? {},
+            decision: "APPROVED_CALL_ALREADY_FAILED",
+            reason: result.error ?? null,
+        });
+    }
+
     private async lookupIdempotentToolExecution(
-        payload: ExecutionActionRecord
+        payload: ExecutionActionRecord,
+        approvedToolCall: ApprovedToolCall | null
     ): Promise<{ proceed: boolean; cached?: ActionExecutionResult }> {
         if (!payload.idempotencyKey) {
             return { proceed: true };
@@ -162,6 +224,12 @@ export class ToolExecutor {
         }
 
         if (existing.executionState === "failed") {
+            if (approvedToolCall) {
+                return {
+                    proceed: false,
+                    cached: this.approvedCallAlreadyFailedResult(payload, approvedToolCall, existing.error),
+                };
+            }
             // Retryable failed reservations may resume; reservation is claimed later.
             return { proceed: true };
         }
@@ -179,7 +247,8 @@ export class ToolExecutor {
 
     private async reserveIdempotentToolExecution(
         payload: ExecutionActionRecord,
-        actorId?: string | null
+        actorId: string | null | undefined,
+        approvedToolCall: ApprovedToolCall | null
     ): Promise<{ proceed: boolean; cached?: ActionExecutionResult }> {
         if (!payload.idempotencyKey) {
             return { proceed: true };
@@ -206,6 +275,13 @@ export class ToolExecutor {
                 };
             }
 
+            if (existing.executionState === "failed" && approvedToolCall) {
+                return {
+                    proceed: false,
+                    cached: this.approvedCallAlreadyFailedResult(payload, approvedToolCall, existing.error),
+                };
+            }
+
             if (existing.executionState === "failed") {
                 const claimed = await TaskActionModel.updateOne(
                     { idempotencyKey: payload.idempotencyKey, executionState: "failed" },
@@ -221,7 +297,7 @@ export class ToolExecutor {
                 ).exec();
 
                 if ((claimed.modifiedCount ?? 0) === 0) {
-                    return this.reserveIdempotentToolExecution(payload, actorId);
+                    return this.reserveIdempotentToolExecution(payload, actorId, approvedToolCall);
                 }
 
                 await appendExecutionAudit({
@@ -279,7 +355,7 @@ export class ToolExecutor {
         } catch (error) {
             const maybeMongo = error as { code?: number };
             if (maybeMongo?.code === 11000) {
-                return this.reserveIdempotentToolExecution(payload, actorId);
+                return this.reserveIdempotentToolExecution(payload, actorId, approvedToolCall);
             }
             throw error;
         }
@@ -478,8 +554,12 @@ export class ToolExecutor {
             };
         }
 
-        const earlyIdempotency = await this.lookupIdempotentToolExecution(payload);
+        const earlyIdempotency = await this.lookupIdempotentToolExecution(payload, approvedToolCall);
         if (!earlyIdempotency.proceed && earlyIdempotency.cached) {
+            if (approvedToolCall && this.isApprovedRetryBlocked(earlyIdempotency.cached)) {
+                await this.recordApprovedRetryBlocked(payload, approvedToolCall, earlyIdempotency.cached, options?.userId, organizationId, runId);
+                return earlyIdempotency.cached;
+            }
             logExecution("info", {
                 event: earlyIdempotency.cached.error === "persistence_unavailable"
                     ? "tool.idempotency_unavailable"
@@ -581,8 +661,12 @@ export class ToolExecutor {
                 }
             }
 
-            const idempotencyGuard = await this.reserveIdempotentToolExecution(payload, options?.userId);
+            const idempotencyGuard = await this.reserveIdempotentToolExecution(payload, options?.userId, approvedToolCall);
             if (!idempotencyGuard.proceed && idempotencyGuard.cached) {
+                if (approvedToolCall && this.isApprovedRetryBlocked(idempotencyGuard.cached)) {
+                    await this.recordApprovedRetryBlocked(payload, approvedToolCall, idempotencyGuard.cached, options?.userId, organizationId, runId);
+                    return idempotencyGuard.cached;
+                }
                 logExecution("info", {
                     event: idempotencyGuard.cached.error === "persistence_unavailable"
                         ? "tool.idempotency_unavailable"

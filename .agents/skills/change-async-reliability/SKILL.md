@@ -63,6 +63,9 @@ create duplicate external side effects, per ADR-002.
    - Claim eagerly `$inc attempts`; lease-busy must **defer** (restore attempt),
      not complete.
    - Tool idempotency key composition: AGENTS.md §2.8 (run-independent).
+   - A failed reservation is re-claimed and retried, except for a
+     reviewer-approved single call, which `ToolExecutor` refuses with
+     `APPROVED_CALL_ALREADY_FAILED` (`tests/approved-call-retry.test.ts`).
    - `tests/idempotent-tool-execution.test.ts` currently duplicates a simplified
      key helper (`JSON.stringify`); when changing canonicalization, update
      production `stableStringify` and align or replace that test twin.

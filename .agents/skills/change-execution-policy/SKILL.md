@@ -74,6 +74,9 @@ side effects under `suggest_only`.
      that call (`StepLoop.runApprovedToolCall`), and `ToolExecutor` denies any
      other tool or parameters with `APPROVAL_MISMATCH`. A failure or a needed
      clarification fails the task; nothing is retried without a new approval.
+     A redelivered event cannot retry it either: `ToolExecutor` refuses a failed
+     reservation for an approved call with `APPROVED_CALL_ALREADY_FAILED`
+     (`tests/approved-call-retry.test.ts`).
    - Worker approval rows for tool `none` approve neither, so they still do
      not unlock a run.
 

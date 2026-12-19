@@ -258,6 +258,29 @@ test("runTask: a duplicate still in flight is not counted as done", async () => 
     assert.equal(task.status, "failed");
 });
 
+test("runTask: a redelivered approved call that already failed fails with a request to approve again", async () => {
+    const task = createTask();
+    const registry = new ToolRegistry();
+    registry.register(new RecordingTool("send_email", "Send email", [], { summary: "unused", adapterSuccess: true, evidence: {} }));
+    const runner = createRunner({ task, registry, verifyPasses: false });
+    const message = "The approved send_email call already ran and failed: provider returned 502. Request approval again to retry it.";
+    const blocked = {
+        summary: message,
+        adapterSuccess: false,
+        evidence: { toolName: "send_email", idempotentReplay: true, reason: "APPROVED_CALL_ALREADY_FAILED", approvedTaskActionId: "approval-1" },
+        error: message,
+    };
+
+    await withMockedFetch(() => withExecutorResult(blocked, async () => {
+        const outcome = await runner.runTask("task-1", { approvedToolCall: approvedEmail });
+        assert.equal(outcome.completed, false);
+        assert.equal(outcome.result?.error, message);
+    }));
+
+    assert.equal(task.status, "failed");
+    assert.equal(task.result?.error, message);
+});
+
 test("runTask: the approved call is labelled with the approval's message, not the task's first source message", async () => {
     const task = createTask();
     task.sourceMessageIds = [{ toString: () => "msg-first-source" }];
