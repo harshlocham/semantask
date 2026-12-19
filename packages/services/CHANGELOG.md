@@ -1,5 +1,50 @@
 # @semantask/services
 
+## 3.4.0
+
+### Minor Changes
+
+- ccd54ff: Let a paused agent run be answered and resumed. A manager answers the question
+  on the task page (`POST /api/tasks/:id/clarification`); the reply is stored on
+  `Task.clarification` and execution is re-enqueued through the normal policy and
+  approval gates. The worker now reads the stored reply instead of `pausedReason`
+  (which holds the question), passes it to the LLM in both loops, and unblocks the
+  persistent-loop step that asked.
+- bd3582f: Stop treating an LLM timeout or error at ingress as a final regex classification.
+
+  The worker now allows 15 seconds per classifier call and retries retryable failures up to twice with backoff. If the LLM still fails, the message stays unclassified and the `message.created` outbox event is retried. A missing API key still uses regex, and `shadow` and `regex` modes are unchanged.
+
+- c6680b1: Fix the explicit "request execution" approval flow. The worker now settles each
+  request: it becomes the row a reviewer approves, or moves to `approved` or
+  `blocked` when policy decides, so a later request is no longer stuck as
+  `alreadyPending`. Each request gets its own idempotency and outbox keys. A
+  reviewer's approval of an explicit request now satisfies `approval_required`, so
+  approved runs in `require_approval` mode execute instead of asking for approval
+  again. Other approval rows, which name one tool call with exact parameters, keep
+  the old behaviour. Under
+  `suggest_only`, an approved request is stopped before the agent run with a clear
+  reason, since tools cannot run in that mode; the unused mode-denial bypass is
+  removed.
+  The task's lifecycle state also moves to `failed` there, so the board no longer
+  shows an approved task as awaiting approval.
+  Live clients also receive the task snapshot after a block, so Cancel and the
+  status update without a reload.
+- bd3582f: Add `requeue:dead-letter-messages`, which moves dead-lettered `message.created` outbox events back to pending with attempts reset. Pass `--dry-run` to count them without writing.
+- d8f3e03: Stop offering AI tool execution in suggest_only workspaces. Under suggest_only
+  an approved request is stopped before it runs, so a request could only end in a
+  block. `requestTaskExecution` now refuses it with a `ConflictError` (409) before
+  creating a request row, and the new `getTaskExecutionRequestAvailability`,
+  served at `GET /api/tasks/:id/request-execution`, reports the task's execution
+  mode. The work inbox, suggestion detail, chat suggestion card, and the task
+  detail Retry button use it to disable the action and say why.
+
+### Patch Changes
+
+- c244703: Stop the task worker gracefully on `SIGTERM` or `SIGINT`. It finishes the current event and hands back the rest of its batch, so a deploy no longer delays claimed events by 5 minutes. `TASK_WORKER_SHUTDOWN_GRACE_MS` sets how long it waits, 20 seconds by default and at most 25. Adds `releaseClaimedOutboxEvent`, which hands an event back only while the given worker still holds it.
+- Updated dependencies [ccd54ff]
+  - @semantask/types@2.3.0
+  - @semantask/db@3.4.0
+
 ## 3.3.0
 
 ### Minor Changes

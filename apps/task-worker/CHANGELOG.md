@@ -1,5 +1,78 @@
 # @semantask/task-worker
 
+## 3.4.0
+
+### Minor Changes
+
+- e2382c6: Run an approved single tool call exactly as approved. Approving a proposed
+  call (for example the send_email proposed when a suggestion is accepted) used
+  to do nothing: the re-run asked for approval again and stopped. Now the run
+  skips planning and makes only that call, with the parameters the reviewer
+  approved, through ToolExecutor's usual checks. ToolExecutor denies any other
+  tool or parameters in that run with `APPROVAL_MISMATCH`. If the call fails or
+  needs clarification, the task fails with the reason and nothing is retried
+  without a new approval, including on a redelivered event: ToolExecutor refuses
+  to run a failed approved call again (`APPROVED_CALL_ALREADY_FAILED`).
+
+  The approvals route now refuses edited parameters on an "Allow AI tools"
+  request, whose run plans its own calls, and the approvals inbox hides the
+  parameter editor for those rows.
+
+- bd3582f: Stop treating an LLM timeout or error at ingress as a final regex classification.
+
+  The worker now allows 15 seconds per classifier call and retries retryable failures up to twice with backoff. If the LLM still fails, the message stays unclassified and the `message.created` outbox event is retried. A missing API key still uses regex, and `shadow` and `regex` modes are unchanged.
+
+- bd3582f: Add `requeue:dead-letter-messages`, which moves dead-lettered `message.created` outbox events back to pending with attempts reset. Pass `--dry-run` to count them without writing.
+
+### Patch Changes
+
+- ccd54ff: Let a paused agent run be answered and resumed. A manager answers the question
+  on the task page (`POST /api/tasks/:id/clarification`); the reply is stored on
+  `Task.clarification` and execution is re-enqueued through the normal policy and
+  approval gates. The worker now reads the stored reply instead of `pausedReason`
+  (which holds the question), passes it to the LLM in both loops, and unblocks the
+  persistent-loop step that asked.
+- bd3582f: Disable OpenAI SDK retries for classifier calls only, so `RetryManager` alone decides how many requests each message sends. Planner, step-loop, and reflection calls keep SDK retries.
+- bd3582f: Add `replay:classifier`, which runs a fixture of messages through the real ingress classifier and reports type, confidence, suggestion decision, latency, and pass or fail. `--runs N` checks stability across repeated runs. `--mock` uses a stub LLM, so it needs no API key.
+- c6680b1: Fix the explicit "request execution" approval flow. The worker now settles each
+  request: it becomes the row a reviewer approves, or moves to `approved` or
+  `blocked` when policy decides, so a later request is no longer stuck as
+  `alreadyPending`. Each request gets its own idempotency and outbox keys. A
+  reviewer's approval of an explicit request now satisfies `approval_required`, so
+  approved runs in `require_approval` mode execute instead of asking for approval
+  again. Other approval rows, which name one tool call with exact parameters, keep
+  the old behaviour. Under
+  `suggest_only`, an approved request is stopped before the agent run with a clear
+  reason, since tools cannot run in that mode; the unused mode-denial bypass is
+  removed.
+  The task's lifecycle state also moves to `failed` there, so the board no longer
+  shows an approved task as awaiting approval.
+  Live clients also receive the task snapshot after a block, so Cancel and the
+  status update without a reload.
+- bd3582f: Write the outbox processed marker only after a handler succeeds. Previously a worker crash mid-processing left the marker behind, so the reclaimed event was marked completed without being processed.
+- 7c2c64e: Recover retries stranded by the old retry-scanner deadlock. Those tasks were
+  left `ready` with no outbox event, so nothing picked them up. The retry
+  scheduler now finds them (`lastRetryAt < nextRetryAt` while `ready`/`queued`)
+  and re-enqueues the lost retry event if it was due in the last 24 hours. Older
+  ones are logged as `retry.stranded_too_old` and left for a manager to request
+  again, so a stale task does not run its tools long after anyone expects it.
+- 5c1e738: Fix lost retries on a replica set. The retry scanner claimed a due task inside a
+  transaction, then saved the task's FSM state outside it. That save waited on the
+  transaction's lock until MongoDB aborted the transaction, so the retry's outbox
+  event was rolled back and the task stayed `ready` with nothing to run it. The
+  FSM write now joins the transaction, and the retry's audit row is written after
+  the commit, so rows left by earlier aborted scans no longer block a retry.
+- c244703: Stop the task worker gracefully on `SIGTERM` or `SIGINT`. It finishes the current event and hands back the rest of its batch, so a deploy no longer delays claimed events by 5 minutes. `TASK_WORKER_SHUTDOWN_GRACE_MS` sets how long it waits, 20 seconds by default and at most 25. Adds `releaseClaimedOutboxEvent`, which hands an event back only while the given worker still holds it.
+- Updated dependencies [ccd54ff]
+- Updated dependencies [bd3582f]
+- Updated dependencies [c6680b1]
+- Updated dependencies [bd3582f]
+- Updated dependencies [d8f3e03]
+- Updated dependencies [c244703]
+  - @semantask/types@2.3.0
+  - @semantask/db@3.4.0
+  - @semantask/services@3.4.0
+
 ## 3.3.0
 
 ### Minor Changes

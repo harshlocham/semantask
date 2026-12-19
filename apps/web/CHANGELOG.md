@@ -1,5 +1,66 @@
 # @semantask/web
 
+## 5.3.0
+
+### Minor Changes
+
+- ccd54ff: Let a paused agent run be answered and resumed. A manager answers the question
+  on the task page (`POST /api/tasks/:id/clarification`); the reply is stored on
+  `Task.clarification` and execution is re-enqueued through the normal policy and
+  approval gates. The worker now reads the stored reply instead of `pausedReason`
+  (which holds the question), passes it to the LLM in both loops, and unblocks the
+  persistent-loop step that asked.
+
+### Patch Changes
+
+- e2382c6: Run an approved single tool call exactly as approved. Approving a proposed
+  call (for example the send_email proposed when a suggestion is accepted) used
+  to do nothing: the re-run asked for approval again and stopped. Now the run
+  skips planning and makes only that call, with the parameters the reviewer
+  approved, through ToolExecutor's usual checks. ToolExecutor denies any other
+  tool or parameters in that run with `APPROVAL_MISMATCH`. If the call fails or
+  needs clarification, the task fails with the reason and nothing is retried
+  without a new approval, including on a redelivered event: ToolExecutor refuses
+  to run a failed approved call again (`APPROVED_CALL_ALREADY_FAILED`).
+
+  The approvals route now refuses edited parameters on an "Allow AI tools"
+  request, whose run plans its own calls, and the approvals inbox hides the
+  parameter editor for those rows.
+
+- c6680b1: Fix the explicit "request execution" approval flow. The worker now settles each
+  request: it becomes the row a reviewer approves, or moves to `approved` or
+  `blocked` when policy decides, so a later request is no longer stuck as
+  `alreadyPending`. Each request gets its own idempotency and outbox keys. A
+  reviewer's approval of an explicit request now satisfies `approval_required`, so
+  approved runs in `require_approval` mode execute instead of asking for approval
+  again. Other approval rows, which name one tool call with exact parameters, keep
+  the old behaviour. Under
+  `suggest_only`, an approved request is stopped before the agent run with a clear
+  reason, since tools cannot run in that mode; the unused mode-denial bypass is
+  removed.
+  The task's lifecycle state also moves to `failed` there, so the board no longer
+  shows an approved task as awaiting approval.
+  Live clients also receive the task snapshot after a block, so Cancel and the
+  status update without a reload.
+- d8f3e03: Stop offering AI tool execution in suggest_only workspaces. Under suggest_only
+  an approved request is stopped before it runs, so a request could only end in a
+  block. `requestTaskExecution` now refuses it with a `ConflictError` (409) before
+  creating a request row, and the new `getTaskExecutionRequestAvailability`,
+  served at `GET /api/tasks/:id/request-execution`, reports the task's execution
+  mode. The work inbox, suggestion detail, chat suggestion card, and the task
+  detail Retry button use it to disable the action and say why.
+- a888560: Log a warning, at most once a minute for each of the rate limiter and the user state cache, when either falls back because Upstash timed out or returned an error.
+- a888560: Make the Upstash rate limiter fail fast. Each call now gets a 500ms timeout and no SDK retries, including the block check in `enforceAuthRateLimit`. A timeout or error falls back to the in-memory limiter, so a host that stops answering no longer allows requests without a limit or leaves auth requests waiting.
+- a888560: Make the Upstash user state cache fail fast. Each call now gets a 500ms timeout and no SDK retries, so an unreachable host costs a cache miss instead of about 8.7s per authenticated request.
+- Updated dependencies [ccd54ff]
+- Updated dependencies [bd3582f]
+- Updated dependencies [c6680b1]
+- Updated dependencies [bd3582f]
+- Updated dependencies [d8f3e03]
+- Updated dependencies [c244703]
+  - @semantask/types@2.3.0
+  - @semantask/services@3.4.0
+
 ## 5.2.1
 
 ### Patch Changes
