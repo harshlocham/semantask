@@ -60,13 +60,20 @@ export function useTaskExecutionAvailability(
 
         let active = true;
         let settled = false;
+        // Lookups can overlap (first load, focus, visibility) and finish out of
+        // order. A response older than the answer already shown is dropped, so
+        // a slow earlier lookup cannot overwrite a newer one.
+        let lastRequest = 0;
+        let shownRequest = 0;
         setState({ taskId, view: LOADING });
 
         const lookup = () => {
+            const request = ++lastRequest;
             getTaskExecutionAvailabilityApi(taskId)
                 .then((availability) => {
-                    if (!active) return;
+                    if (!active || request < shownRequest) return;
                     settled = true;
+                    shownRequest = request;
                     setState({ taskId, view: toView(availability) });
                 })
                 .catch(() => {

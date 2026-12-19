@@ -56,6 +56,43 @@ describe("useTaskExecutionAvailability", () => {
         expect(getTaskExecutionAvailabilityApi).toHaveBeenCalledTimes(2);
     });
 
+    it("ignores a slow earlier lookup that finishes after a newer answer", async () => {
+        let resolveFirst!: (value: unknown) => void;
+        getTaskExecutionAvailabilityApi.mockReturnValueOnce(new Promise((resolve) => { resolveFirst = resolve; }));
+        const { result } = renderHook(() => useTaskExecutionAvailability("task-1"));
+
+        // The mode changes while the first lookup is still in flight.
+        getTaskExecutionAvailabilityApi.mockResolvedValueOnce(requireApproval);
+        await act(async () => {
+            window.dispatchEvent(new Event("focus"));
+        });
+        await waitFor(() => expect(result.current.executionMode).toBe("require_approval"));
+
+        // The first lookup answers last, with the old mode.
+        await act(async () => {
+            resolveFirst(suggestOnly);
+        });
+
+        expect(result.current.executionMode).toBe("require_approval");
+        expect(result.current.blockedMessage).toBeNull();
+    });
+
+    it("still uses a slow first answer when the refresh that overtook it fails", async () => {
+        let resolveFirst!: (value: unknown) => void;
+        getTaskExecutionAvailabilityApi.mockReturnValueOnce(new Promise((resolve) => { resolveFirst = resolve; }));
+        const { result } = renderHook(() => useTaskExecutionAvailability("task-1"));
+
+        getTaskExecutionAvailabilityApi.mockRejectedValueOnce(new Error("offline"));
+        await act(async () => {
+            window.dispatchEvent(new Event("focus"));
+        });
+        await act(async () => {
+            resolveFirst(suggestOnly);
+        });
+
+        await waitFor(() => expect(result.current.blockedMessage).toMatch(/Suggest only/));
+    });
+
     it("keeps the last answer when a refresh fails", async () => {
         getTaskExecutionAvailabilityApi.mockResolvedValueOnce(suggestOnly);
         const { result } = renderHook(() => useTaskExecutionAvailability("task-1"));

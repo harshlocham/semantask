@@ -962,12 +962,18 @@ async function processTaskExecutionRequested(payload: NormalizedTaskExecutionReq
             humanApprovedExecution: payload.humanApprovedExecution,
         });
 
-    const approvalSatisfiedByReviewer = isApprovalSatisfiedByReviewer({
-        policyOutcome: policyDecision.outcome,
+    const reviewerApproval = {
         approvedTaskActionId: payload.approvedTaskActionId,
         approvedExplicitManagerRequest: payload.approvedExplicitManagerRequest,
         approvedSingleToolCall: Boolean(payload.approvedToolCall),
+    };
+    const approvalSatisfiedByReviewer = isApprovalSatisfiedByReviewer({
+        policyOutcome: policyDecision.outcome,
+        ...reviewerApproval,
     });
+    // Describes a failed run. Not a gate: an approved re-entry can pass policy
+    // as auto_execute, and it is still a run a reviewer approved.
+    const failedRun = describeFailedRun(reviewerApproval);
     if (approvalSatisfiedByReviewer) {
         logExecution("info", {
             event: "execution.policy.approval_satisfied",
@@ -1245,7 +1251,6 @@ async function processTaskExecutionRequested(payload: NormalizedTaskExecutionReq
                 });
                 taskExecutionCounter.inc({ outcome: outcome.completed ? "succeeded" : "failed" });
                 if (!outcome.completed) {
-                    const failedRun = describeFailedRun(approvalSatisfiedByReviewer);
                     logExecution("warn", {
                         event: failedRun.event,
                         workerId: WORKER_ID,
@@ -1258,7 +1263,7 @@ async function processTaskExecutionRequested(payload: NormalizedTaskExecutionReq
                         failureSummary: outcome.result?.error
                             ?? outcome.result?.summary
                             ?? failedRun.defaultSummary,
-                        approvedTaskActionId: approvalSatisfiedByReviewer ? payload.approvedTaskActionId : undefined,
+                        approvedTaskActionId: failedRun.approvedTaskActionId,
                     });
                 }
                 await emitTaskExecutionUpdate({
@@ -1295,7 +1300,7 @@ async function processTaskExecutionRequested(payload: NormalizedTaskExecutionReq
                 taskExecutionCounter.inc({ outcome: "failed" });
                 const message = error instanceof Error ? error.message : "Task execution failed";
                 logExecution("warn", {
-                    event: describeFailedRun(approvalSatisfiedByReviewer).event,
+                    event: failedRun.event,
                     workerId: WORKER_ID,
                     taskId: payload.taskId,
                     conversationId: payload.conversationId,
@@ -1304,7 +1309,7 @@ async function processTaskExecutionRequested(payload: NormalizedTaskExecutionReq
                     confidence: policyDecision.confidence,
                     threshold: policyDecision.threshold,
                     failureSummary: message,
-                    approvedTaskActionId: approvalSatisfiedByReviewer ? payload.approvedTaskActionId : undefined,
+                    approvedTaskActionId: failedRun.approvedTaskActionId,
                 });
                 await emitTaskExecutionUpdate({
                     taskId: payload.taskId,
