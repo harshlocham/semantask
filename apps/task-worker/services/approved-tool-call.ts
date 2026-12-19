@@ -16,12 +16,15 @@ export type ApprovedToolCall = {
     taskActionId: string;
     toolName: string;
     parameters: Record<string, unknown>;
+    /** The message the approved row came from, when it records one. */
+    messageId?: string | null;
 };
 
 export type ApprovedRowLike = {
     actionType?: string | null;
     toolName?: string | null;
     parameters?: Record<string, unknown> | null;
+    messageId?: { toString(): string } | string | null;
     patch?: { after?: unknown } | null;
 };
 
@@ -55,6 +58,7 @@ export function resolveApprovedToolCall(
         taskActionId,
         toolName,
         parameters: asRecord(row.parameters),
+        messageId: row.messageId ? row.messageId.toString() : null,
     };
 }
 

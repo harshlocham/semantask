@@ -26,7 +26,18 @@ test("resolveApprovedToolCall: a proposal row approves exactly its tool and para
         taskActionId: "action-1",
         toolName: "send_email",
         parameters: { to: ["a@example.com"], subject: "Hi" },
+        messageId: null,
     });
+});
+
+test("resolveApprovedToolCall: carries the message the approved row came from", () => {
+    const call = resolveApprovedToolCall("action-1", {
+        actionType: "schedule_meeting",
+        parameters: { summary: "Sync" },
+        messageId: { toString: () => "msg-approval" },
+    }, registered);
+
+    assert.equal(call?.messageId, "msg-approval");
 });
 
 test("resolveApprovedToolCall: an Allow AI tools request approves an agent run, not a single call", () => {
@@ -116,6 +127,7 @@ function createRunner(options: {
     registry: ToolRegistry;
     verifyPasses?: boolean;
     persistentLoopEnabled?: boolean;
+    onExecutionUpdate?: (payload: { state: string; step?: string | null }) => Promise<void>;
 }) {
     return new AgentRunner({
         llmRequestFn: async () => {
@@ -132,6 +144,7 @@ function createRunner(options: {
         } as any,
         internalBaseUrl: "http://mock-internal",
         persistentLoopEnabled: options.persistentLoopEnabled ?? false,
+        ...(options.onExecutionUpdate ? { onExecutionUpdate: options.onExecutionUpdate as any } : {}),
         getLatestExecutionTaskAction: async () => {
             throw new Error("an approved call does not read the latest action");
         },
@@ -187,11 +200,18 @@ for (const persistentLoopEnabled of [false, true]) {
     });
 }
 
-async function withExecutorResult(result: Awaited<ReturnType<ToolExecutor["execute"]>>, fn: () => Promise<void>) {
+async function withExecutorResult(
+    result: Awaited<ReturnType<ToolExecutor["execute"]>>,
+    fn: () => Promise<void>,
+    seen?: Array<Parameters<ToolExecutor["execute"]>[0]>,
+) {
     // Return exactly what ToolExecutor's idempotency guard returns on a
     // redelivery, which needs a live Mongo connection to reach for real.
     const original = ToolExecutor.prototype.execute;
-    ToolExecutor.prototype.execute = async () => result;
+    ToolExecutor.prototype.execute = async (action) => {
+        seen?.push(action);
+        return result;
+    };
     try {
         await fn();
     } finally {
@@ -238,6 +258,79 @@ test("runTask: a duplicate still in flight is not counted as done", async () => 
     assert.equal(task.status, "failed");
 });
 
+test("runTask: the approved call is labelled with the approval's message, not the task's first source message", async () => {
+    const task = createTask();
+    task.sourceMessageIds = [{ toString: () => "msg-first-source" }];
+    const registry = new ToolRegistry();
+    registry.register(new RecordingTool("send_email", "Send email", [], { summary: "unused", adapterSuccess: true, evidence: {} }));
+    const runner = createRunner({ task, registry });
+    const seen: Array<Parameters<ToolExecutor["execute"]>[0]> = [];
+
+    await withMockedFetch(() => withExecutorResult(
+        { summary: "Email sent", adapterSuccess: true, evidence: { result: { id: "e-1" } } },
+        async () => {
+            await runner.runTask("task-1", { approvedToolCall: { ...approvedEmail, messageId: "msg-approval" } });
+        },
+        seen,
+    ));
+
+    assert.equal(seen.length, 1);
+    assert.equal(seen[0].messageId, "msg-approval");
+});
+
+test("runTask: a failed final notification does not turn a completed approved call into a failure", async () => {
+    const calls: Array<{ toolName: string; input: Record<string, unknown> }> = [];
+    const registry = new ToolRegistry();
+    registry.register(new RecordingTool("send_email", "Send email", calls, {
+        summary: "Email sent",
+        adapterSuccess: true,
+        evidence: { emailId: "e-1" },
+    }));
+    const task = createTask();
+    const runner = createRunner({
+        task,
+        registry,
+        onExecutionUpdate: async (payload) => {
+            if (payload.step === "approved_call_completed") {
+                throw new Error("internal emit failed /internal/task-execution-updated: 502");
+            }
+        },
+    });
+
+    await withMockedFetch(async () => {
+        const outcome = await runner.runTask("task-1", { approvedToolCall: approvedEmail });
+        assert.equal(outcome.completed, true);
+    });
+
+    assert.equal(calls.length, 1);
+    assert.equal(task.status, "completed");
+});
+
+test("runTask: a failed final notification on a failed approved call still reports the reason", async () => {
+    const registry = new ToolRegistry();
+    registry.register(new RecordingTool("send_email", "Send email", [], { summary: "unused", adapterSuccess: true, evidence: {} }));
+    const task = createTask();
+    const runner = createRunner({
+        task,
+        registry,
+        onExecutionUpdate: async (payload) => {
+            if (payload.state === "failed") {
+                throw new Error("internal emit failed /internal/task-execution-updated: 502");
+            }
+        },
+    });
+
+    await withMockedFetch(async () => {
+        const outcome = await runner.runTask("task-1", {
+            approvedToolCall: { taskActionId: "approval-1", toolName: "send_email", parameters: { to: [] } },
+        });
+        assert.equal(outcome.completed, false);
+        assert.match(String(outcome.result?.error), /not valid tool input/);
+    });
+
+    assert.equal(task.status, "failed");
+});
+
 test("runTask: approved values that are not valid tool input fail the task without calling the tool", async () => {
     const calls: Array<{ toolName: string; input: Record<string, unknown> }> = [];
     const registry = new ToolRegistry();
@@ -254,6 +347,10 @@ test("runTask: approved values that are not valid tool input fail the task witho
             approvedToolCall: { taskActionId: "approval-1", toolName: "send_email", parameters: { to: [] } },
         });
         assert.equal(outcome.completed, false);
+        // The worker builds its final event from this result, so it must
+        // carry the reason rather than a generic error.
+        assert.match(String(outcome.result?.error), /not valid tool input/);
+        assert.equal(outcome.result?.summary, outcome.result?.error);
     });
 
     assert.equal(calls.length, 0);
@@ -300,6 +397,7 @@ test("runTask: an approved call that needs clarification fails with the question
             approvedToolCall: { ...approvedEmail, parameters: { ...approvedEmail.parameters, to: ["a@example.com"] } },
         });
         assert.equal(outcome.completed, false);
+        assert.match(String(outcome.result?.error), /needs clarification: .* request approval again/);
     });
 
     assert.equal(calls.length, 0);

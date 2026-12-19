@@ -1638,7 +1638,10 @@ Reply to confirm receipt or contact support if you have questions.
             conversationId: task.conversationId.toString(),
             toolName: approved.toolName,
             parameters: approved.parameters,
-            messageId: task.sourceMessageIds?.[0] ? task.sourceMessageIds[0].toString() : null,
+            // Label the call with the message the approval came from; the
+            // task's first source message is only a fallback.
+            messageId: approved.messageId
+                ?? (task.sourceMessageIds?.[0] ? task.sourceMessageIds[0].toString() : null),
             executionState: "approved",
             stepId: `approved:${approved.taskActionId}`,
             attempt: 1,
@@ -1664,6 +1667,27 @@ Reply to confirm receipt or contact support if you have questions.
         const cancelWatcher = this.startCancelWatcher(taskId, runAbortController);
         this.ctx.currentExecutionSignal = runAbortController.signal;
 
+        // The final update is sent after the outcome is recorded. If sending
+        // it fails, the recorded outcome stands: the call already ran (or
+        // already failed), and the worker reports the outcome again.
+        const emitFinalUpdate = async (input: Parameters<StepLoop["emitExecutionUpdate"]>[1]) => {
+            try {
+                await this.emitExecutionUpdate(task, input);
+            } catch (error) {
+                logExecution("warn", {
+                    event: "execution.approved_call.notify_failed",
+                    workerId: this.ctx.workerId,
+                    runId,
+                    taskId,
+                    toolName: approved.toolName,
+                    approvedTaskActionId: approved.taskActionId,
+                    state: input.state,
+                    error: error instanceof Error ? error.message : String(error),
+                });
+            }
+        };
+
+        let completedRecorded = false;
         const fail = async (reason: string, step: string): Promise<RunTaskOutcome> => {
             await this.shadow.persistShadowExecutionState(task, {
                 type: "ERROR_OCCURRED",
@@ -1685,7 +1709,7 @@ Reply to confirm receipt or contact support if you have questions.
                 },
             });
             await this.appendCheckpoint(task, { step: "failed", status: "completed", progress: 100 });
-            await this.emitExecutionUpdate(task, {
+            await emitFinalUpdate({
                 state: "failed",
                 summary: reason,
                 error: reason,
@@ -1698,11 +1722,19 @@ Reply to confirm receipt or contact support if you have questions.
                     toolOutput: this.ctx.summarizeEvidence(context.observed?.evidence),
                 },
             });
+            // Return the reason itself: the worker builds the final event from
+            // this result, and the observed result may carry only a generic
+            // error (or none, when the values were invalid).
             return {
                 completed: false,
                 retryCount: 0,
                 maxRetries: 0,
-                result: context.observed,
+                result: {
+                    summary: reason,
+                    adapterSuccess: false,
+                    evidence: context.observed?.evidence ?? null,
+                    error: reason,
+                },
                 verification: context.verification,
             };
         };
@@ -1863,8 +1895,9 @@ Reply to confirm receipt or contact support if you have questions.
                     },
                 },
             });
+            completedRecorded = true;
             await this.appendCheckpoint(task, { step: "done", status: "completed", progress: 100 });
-            await this.emitExecutionUpdate(task, {
+            await emitFinalUpdate({
                 state: "succeeded",
                 summary: context.observed.summary,
                 phase: "finalize",
@@ -1890,6 +1923,26 @@ Reply to confirm receipt or contact support if you have questions.
             };
         } catch (error) {
             const reason = error instanceof Error ? error.message : "Approved call failed.";
+            if (completedRecorded && context.observed && context.verification?.success) {
+                // The call succeeded and the task is recorded completed; a
+                // later bookkeeping error must not turn that into a failure.
+                logExecution("warn", {
+                    event: "execution.approved_call.post_completion_error",
+                    workerId: this.ctx.workerId,
+                    runId,
+                    taskId,
+                    toolName: approved.toolName,
+                    approvedTaskActionId: approved.taskActionId,
+                    error: reason,
+                });
+                return {
+                    completed: true,
+                    retryCount: 0,
+                    maxRetries: 0,
+                    result: context.observed,
+                    verification: context.verification,
+                };
+            }
             const cancelled = await this.resolveCancellationBeforeSideEffect(taskId, runAbortController, runId);
             if (cancelled) {
                 return cancelled;
