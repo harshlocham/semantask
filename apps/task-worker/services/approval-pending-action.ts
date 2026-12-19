@@ -53,21 +53,26 @@ export function buildApprovalPendingIdempotencyKey(input: ApprovalPendingInput):
  * again and never runs. It never overrides `blocked`, and suggest_only keeps its
  * own S2.4 rules in suggest-only-execution-gate.ts.
  *
- * Only an approved explicit manager request ("Allow AI tools") counts. Its
- * approval means "let the agent run with its granted tools"; the row's
- * parameters are hints, and every tool call still passes ToolExecutor's grants,
- * mode denial, prompt-guard and idempotency. Any other approval row names one
- * tool call with exact parameters, which the planner does not have to
- * reproduce, so it must not unlock an open-ended agent run: the re-entry stays
- * `approval_required`, as before.
+ * Two approvals count:
+ * - An approved explicit manager request ("Allow AI tools"). Its approval means
+ *   "let the agent run with its granted tools"; the row's parameters are hints,
+ *   and every tool call still passes ToolExecutor's grants, mode denial,
+ *   prompt-guard and idempotency.
+ * - An approved single tool call (`approvedSingleToolCall`, see
+ *   approved-tool-call.ts). The run makes exactly that call with the approved
+ *   parameters, and ToolExecutor denies anything else (APPROVAL_MISMATCH).
+ *
+ * Any other approval (for example a worker row for an agent run with tool
+ * `none`) stays `approval_required`, as before.
  */
 export function isApprovalSatisfiedByReviewer(input: {
     policyOutcome: string;
     approvedTaskActionId?: string | null;
     approvedExplicitManagerRequest?: boolean;
+    approvedSingleToolCall?: boolean;
 }): boolean {
     return input.policyOutcome === "approval_required"
-        && input.approvedExplicitManagerRequest === true
+        && (input.approvedExplicitManagerRequest === true || input.approvedSingleToolCall === true)
         && typeof input.approvedTaskActionId === "string"
         && input.approvedTaskActionId.length > 0;
 }

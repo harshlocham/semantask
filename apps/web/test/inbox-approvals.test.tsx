@@ -141,6 +141,38 @@ describe("InboxApprovalsView", () => {
         });
     });
 
+    it("hides the parameter editor on an Allow AI tools request and approves without parameters", async () => {
+        getTaskApprovals.mockResolvedValue({
+            approvals: [
+                buildApproval({
+                    actionType: "none",
+                    toolName: "none",
+                    parameters: { titleHint: "Ship it", source: "explicit-manager-request" },
+                    patch: {
+                        before: null,
+                        after: { source: "explicit-manager-request", explicitManagerRequest: true },
+                    },
+                }),
+            ],
+        });
+        decideTaskApproval.mockResolvedValue({ approval: null });
+
+        renderWithQuery(<InboxApprovalsView />);
+
+        expect(await screen.findByTestId("inbox-approvals-agent-run")).toHaveTextContent(
+            "Approving lets the AI plan and run its granted tools"
+        );
+        expect(screen.queryByTestId("inbox-approvals-params")).toBeNull();
+
+        fireEvent.click(screen.getByTestId("inbox-approvals-approve"));
+
+        await waitFor(() => {
+            expect(decideTaskApproval).toHaveBeenCalledWith(
+                expect.objectContaining({ taskActionId: "action-1", decision: "approve", parameters: undefined })
+            );
+        });
+    });
+
     it("shows error and retry when API fails", async () => {
         getTaskApprovals
             .mockRejectedValueOnce(new ApiHttpError(500, "boom"))

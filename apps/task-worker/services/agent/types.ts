@@ -88,6 +88,8 @@ export type ExecutionOptions = {
     pendingResolution?: import("../entity-resolution.service.js").PendingResolution | null;
     participantEmails?: string[];
     contactEmails?: string[];
+    /** When set, any other tool or parameters are denied with APPROVAL_MISMATCH. */
+    approvedToolCall?: import("../approved-tool-call.js").ApprovedToolCall | null;
 };
 
 export type VerificationOutcome = {
@@ -154,6 +156,11 @@ export type RunTaskContext = {
     leaseHeld?: boolean;
     abortSignal?: AbortSignal;
     clarificationReply?: string | null;
+    /**
+     * A reviewer approved exactly this call. The run makes only this call, with
+     * these parameters, instead of planning (see approved-tool-call.ts).
+     */
+    approvedToolCall?: import("../approved-tool-call.js").ApprovedToolCall | null;
 };
 
 export type ExecutionUpdateEmitter = (payload: TaskExecutionUpdatedPayload) => Promise<void> | void;

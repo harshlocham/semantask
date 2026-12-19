@@ -103,7 +103,8 @@ Breaking any of these is a product or correctness bug, not a style preference.
 4. **`ToolExecutor` is the side-effect boundary.** `apps/task-worker/services/agent/tool-executor.ts`
    is the only caller of `tool.execute(...)`, and external HTTP lives only in
    `apps/task-worker/services/tools/*.tool.ts`. It owns grants (`assertToolGrant`), execution-mode
-   denial, prompt-guard, idempotency, `TaskAction` audit rows, and spans.
+   denial, approved-call binding (`APPROVAL_MISMATCH`), prompt-guard,
+   idempotency, `TaskAction` audit rows, and spans.
    Never invoke a tool adapter from the step loop, a handler, or a script.
 5. **`AgentRunner` is a facade.** Public surface is `runTask` / `resumeTask`
    only; it composes `AgentContext`, `ToolExecutor`, `ShadowFsmWriter`,
@@ -120,7 +121,11 @@ Breaking any of these is a product or correctness bug, not a style preference.
    `sha256(taskId|stepId|toolName|stableStringify(params))` — deliberately
    **without `runId`**, so a lease handoff cannot re-fire a side effect. Unique
    `TaskAction.idempotencyKey` backs the guard. Do not add run/attempt identity
-   to the key without an explicit migration decision.
+   to the key without an explicit migration decision. A failed reservation may
+   be retried, except for a reviewer-approved single call: once it has run and
+   failed, `ToolExecutor` refuses another attempt with
+   `APPROVED_CALL_ALREADY_FAILED`, and only a fresh approval (a new key) may
+   retry it.
 9. **Leases and retries preserve duplicate-safety.** `withExecutionLease` is the
    mutex; `ExecutionLeaseBusyError` means "try later", never "done".
 10. **Socket stays transport-oriented.** `apps/socket` must not import Mongoose
@@ -277,6 +282,8 @@ Invariant → pinning test map:
 |---|---|
 | suggest_only bypasses are narrow | `apps/task-worker/tests/suggest-only-execution-gate.test.ts` |
 | approval re-entry: explicit marker, suggest_only stop, approval satisfies require_approval | `apps/task-worker/tests/approval-pending-action.test.ts` |
+| an approved single call runs exactly as approved | `apps/task-worker/tests/approved-tool-call.test.ts` |
+| a failed approved call is not retried without a new approval | `apps/task-worker/tests/approved-call-retry.test.ts` |
 | mode gate + thresholds | `apps/task-worker/tests/execution-policy.test.ts` |
 | enqueue refuses under suggest_only | `packages/services/__tests__/task-execution-enqueue.service.test.ts` |
 | ingress stays suggest-first | `packages/services/__tests__/task-intelligence.suggest-only.test.ts` |

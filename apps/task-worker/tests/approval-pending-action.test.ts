@@ -101,9 +101,9 @@ test("a reviewer's approval satisfies approval_required only", () => {
     assert.equal(isApprovalSatisfiedByReviewer({ policyOutcome: "auto_execute", ...approved }), false);
 });
 
-test("only an approved explicit manager request satisfies approval_required", () => {
-    // A tool-specific approval names exact parameters the planner need not
-    // reproduce, so it must not unlock an open-ended agent run.
+test("an approval that is neither an explicit request nor a single call does not satisfy approval_required", () => {
+    // For example a worker approval row for an agent run (tool none): it must
+    // not unlock an open-ended run.
     assert.equal(
         isApprovalSatisfiedByReviewer({ policyOutcome: "approval_required", approvedTaskActionId: "action-1" }),
         false
@@ -114,6 +114,17 @@ test("only an approved explicit manager request satisfies approval_required", ()
             approvedTaskActionId: "action-1",
             approvedExplicitManagerRequest: false,
         }),
+        false
+    );
+});
+
+test("an approved single tool call satisfies approval_required, but never blocked", () => {
+    // The run is pinned to that call, and ToolExecutor denies anything else.
+    const single = { approvedTaskActionId: "action-1", approvedSingleToolCall: true };
+    assert.equal(isApprovalSatisfiedByReviewer({ policyOutcome: "approval_required", ...single }), true);
+    assert.equal(isApprovalSatisfiedByReviewer({ policyOutcome: "blocked", ...single }), false);
+    assert.equal(
+        isApprovalSatisfiedByReviewer({ policyOutcome: "approval_required", approvedTaskActionId: "", approvedSingleToolCall: true }),
         false
     );
 });

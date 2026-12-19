@@ -2,6 +2,7 @@ import "./config/env.js";
 import Redis from "ioredis";
 import mongoose from "mongoose";
 import type { MessageSemanticType, TaskExecutionActionType, TaskExecutionUpdatedPayload, TaskResult, TaskUpdatedPayload } from "@semantask/types";
+import { EXECUTION_TOOL_NAMES } from "@semantask/types";
 import { claimOutboxEvents, markOutboxEventCompleted, markOutboxEventDeadLetter, markOutboxEventDeferred, markOutboxEventFailed, releaseClaimedOutboxEvent } from "@semantask/services/outbox.service";
 import { processMessageTaskIntelligence as processMessageTaskIntelligenceFromService } from "@semantask/services/task-intelligence.service";
 import * as taskRepo from "@semantask/services/repositories/task.repo";
@@ -32,6 +33,7 @@ import {
     buildApprovalPendingPatchAfter,
     isApprovalSatisfiedByReviewer,
 } from "./services/approval-pending-action.js";
+import { resolveApprovedToolCall, type ApprovedToolCall } from "./services/approved-tool-call.js";
 import { assertExecutionQuotas, OrgQuotaExceededError } from "@semantask/services/organization-quota.service";
 import { getOrganizationById } from "@semantask/services/organization.service";
 import { GLOBAL_EXECUTION_CONFIDENCE_BASELINE } from "./services/execution-confidence.js";
@@ -267,6 +269,11 @@ type NormalizedTaskExecutionRequestedPayload = Omit<TaskExecutionRequestedPayloa
      * `patch.after.explicitManagerRequest`; see isApprovalSatisfiedByReviewer.
      */
     approvedExplicitManagerRequest?: boolean;
+    /**
+     * Set only by processTaskExecutionApproved, for an approved row that names
+     * one tool call: the run makes exactly that call (approved-tool-call.ts).
+     */
+    approvedToolCall?: ApprovedToolCall;
 };
 
 function wait(ms: number) {
@@ -716,10 +723,13 @@ async function processTaskExecutionRequested(payload: NormalizedTaskExecutionReq
     const skipSuggestOnlyFailClosed = shouldSkipSuggestOnlyIngressFailClosed(payload);
 
     if (shouldFailClosedOnLeakedExecution(effectiveExecutionMode) && !skipSuggestOnlyFailClosed) {
-        // A reviewer-approved explicit request is expected here, not a leak:
-        // ToolExecutor would deny every tool under suggest_only, so stop before
-        // the agent run with a reason the reviewer can act on.
-        const approvedReentry = isApprovedReentryUnderSuggestOnly(payload);
+        // A reviewer-approved explicit request or single call is expected
+        // here, not a leak: ToolExecutor would deny every tool under
+        // suggest_only, so stop before the run with a reason the reviewer can
+        // act on. approvedToolCall is set only by processTaskExecutionApproved,
+        // never from an outbox payload.
+        const approvedReentry = isApprovedReentryUnderSuggestOnly(payload)
+            || Boolean(payload.approvedToolCall);
         const blockedReason = approvedReentry
             ? "Approved, but execution mode is suggest_only, so AI tools cannot run. Change the execution mode to run tools."
             : "Execution blocked: suggest_only ingress forbids tool execution.";
@@ -955,6 +965,7 @@ async function processTaskExecutionRequested(payload: NormalizedTaskExecutionReq
         policyOutcome: policyDecision.outcome,
         approvedTaskActionId: payload.approvedTaskActionId,
         approvedExplicitManagerRequest: payload.approvedExplicitManagerRequest,
+        approvedSingleToolCall: Boolean(payload.approvedToolCall),
     });
     if (approvalSatisfiedByReviewer) {
         logExecution("info", {
@@ -1229,6 +1240,7 @@ async function processTaskExecutionRequested(payload: NormalizedTaskExecutionReq
                     workerId: WORKER_ID,
                     leaseHeld: true,
                     abortSignal,
+                    approvedToolCall: payload.approvedToolCall ?? null,
                 });
                 taskExecutionCounter.inc({ outcome: outcome.completed ? "succeeded" : "failed" });
                 if (!outcome.completed) {
@@ -1375,6 +1387,17 @@ async function processTaskExecutionApproved(payload: TaskExecutionApprovedPayloa
         approvedTaskActionId: payload.taskActionId,
         approvedExplicitManagerRequest: patchAfter.explicitManagerRequest === true,
     };
+    // A row that names one tool call authorizes exactly that call, with the
+    // parameters the reviewer approved; the run does not plan beyond it.
+    const approvedToolCall = resolveApprovedToolCall(
+        payload.taskActionId,
+        taskAction,
+        (toolName) => (EXECUTION_TOOL_NAMES as readonly string[]).includes(toolName)
+    );
+    if (approvedToolCall) {
+        normalizedPayload.approvedToolCall = approvedToolCall;
+        normalizedPayload.actionType = approvedToolCall.toolName as TaskExecutionActionType;
+    }
 
     await processTaskExecutionRequested(normalizedPayload);
 }
