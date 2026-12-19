@@ -48,12 +48,22 @@ export async function listTaskActionsForTask(taskId: string): Promise<ITaskActio
     return rows.slice().reverse();
 }
 
+/**
+ * A task is pending approval only while a reviewer must act on one of its
+ * rows (`approval_pending`). A `requested` row has not been decided by policy
+ * yet, and several kinds are never settled at all: the classification-path
+ * row, the row older manual task creation wrote, and explicit requests from
+ * before the worker settled them. Counting `requested` left those tasks
+ * pending approval forever.
+ */
+export function hasPendingApproval(actions: ReadonlyArray<Pick<ITaskAction, "executionState">>): boolean {
+    return actions.some((action) => action.executionState === "approval_pending");
+}
+
 export async function enrichTaskForProduct(doc: ITask): Promise<TaskRecord> {
     const record = normalizeTask(doc);
     const actions = await listTaskActionsForTask(record._id);
-    const pendingApproval = actions.some(
-        (action) => action.executionState === "approval_pending" || action.executionState === "requested"
-    );
+    const pendingApproval = hasPendingApproval(actions);
     const coordinationStatus: CoordinationStatus = deriveCoordinationStatus({
         boardStatus: record.boardStatus,
         status: record.status,
