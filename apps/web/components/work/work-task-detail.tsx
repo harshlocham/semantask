@@ -117,7 +117,18 @@ export function WorkTaskDetailView({ taskId }: { taskId: string }) {
         .filter((action) => action.executionState)
         .at(-1);
     const failed = latestExecution?.executionState === "failed";
-    const retryAvailability = useTaskExecutionAvailability(failed ? task?._id : null);
+    // An open task that never ran (for example one created by hand, which is
+    // coordination only) can ask for its first run here. The server applies
+    // the suggest_only refusal, the manager check, and the approval flow.
+    const neverRun = Boolean(
+        task
+        && !latestExecution
+        && task.coordinationStatus === "OPEN"
+        && task.status === "pending"
+        && !task.cancelRequestedAt
+    );
+    const canRequestRun = failed || neverRun;
+    const requestAvailability = useTaskExecutionAvailability(canRequestRun ? task?._id : null);
     const pendingQuestion = task?.status === "waiting_for_input" && task.clarification && !task.clarification.reply
         ? task.clarification.question
         : null;
@@ -141,14 +152,17 @@ export function WorkTaskDetailView({ taskId }: { taskId: string }) {
         }
     }
 
-    async function retry() {
+    async function requestRun() {
         if (!task) return;
         setActing(true);
         try {
-            await requestTaskExecutionApi(task._id, { reason: "Retry failed execution." });
+            await requestTaskExecutionApi(task._id, {
+                reason: failed ? "Retry failed execution." : "Requested from task detail.",
+            });
             await load();
-        } catch (retryError) {
-            setError(retryError instanceof Error ? retryError.message : "Retry failed");
+        } catch (requestError) {
+            const fallback = failed ? "Retry failed" : "Allow AI tools failed";
+            setError(requestError instanceof Error ? requestError.message : fallback);
         } finally {
             setActing(false);
         }
@@ -359,20 +373,24 @@ export function WorkTaskDetailView({ taskId }: { taskId: string }) {
                                 <Link href="/inbox/approvals">Review action</Link>
                             </Button>
                         ) : null}
-                        {failed ? (
+                        {canRequestRun ? (
                             <Button
                                 size="sm"
+                                variant={failed ? "default" : "outline"}
                                 className="mt-3 h-8 w-full"
-                                onClick={() => void retry()}
-                                disabled={acting || retryAvailability.loading || Boolean(retryAvailability.blockedMessage)}
-                                data-testid="work-task-retry"
+                                onClick={() => void requestRun()}
+                                disabled={acting || requestAvailability.loading || Boolean(requestAvailability.blockedMessage)}
+                                data-testid={failed ? "work-task-retry" : "work-task-allow-ai"}
                             >
-                                Retry
+                                {failed ? "Retry" : "Allow AI tools"}
                             </Button>
                         ) : null}
-                        {failed && retryAvailability.blockedMessage ? (
-                            <p className="mt-2 text-[11px] text-muted-foreground" data-testid="work-task-retry-blocked">
-                                {retryAvailability.blockedMessage}
+                        {canRequestRun && requestAvailability.blockedMessage ? (
+                            <p
+                                className="mt-2 text-[11px] text-muted-foreground"
+                                data-testid={failed ? "work-task-retry-blocked" : "work-task-allow-ai-blocked"}
+                            >
+                                {requestAvailability.blockedMessage}
                             </p>
                         ) : null}
                         <p className="mt-2 text-[11px] text-muted-foreground">

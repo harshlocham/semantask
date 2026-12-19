@@ -200,6 +200,91 @@ describe("WorkTaskDetailView", () => {
         expect(requestTaskExecutionApi).not.toHaveBeenCalled();
     });
 
+    it("offers Allow AI tools on an open task that never ran, through the existing request API", async () => {
+        // A task created by hand is coordination only: no execution rows.
+        const manual = buildTask({
+            suggestionId: null,
+            source: "manual",
+            status: "pending",
+            lifecycleState: "ready",
+            coordinationStatus: "OPEN",
+            executionActions: [],
+        });
+        getTask.mockResolvedValueOnce(manual).mockResolvedValue(buildTask());
+        requestTaskExecutionApi.mockResolvedValue({ enqueued: true });
+
+        render(<WorkTaskDetailView taskId="task-1" />);
+        const allow = await screen.findByTestId("work-task-allow-ai");
+        expect(allow).toHaveTextContent("Allow AI tools");
+        expect(screen.queryByTestId("work-task-retry")).not.toBeInTheDocument();
+        await waitFor(() => expect(allow).toBeEnabled());
+        fireEvent.click(allow);
+
+        await waitFor(() => {
+            expect(requestTaskExecutionApi).toHaveBeenCalledWith("task-1", {
+                reason: "Requested from task detail.",
+            });
+        });
+        expect(getTaskExecutionAvailabilityApi).toHaveBeenCalledWith("task-1");
+    });
+
+    it("disables Allow AI tools and says why when the workspace is suggest_only", async () => {
+        getTask.mockResolvedValue(buildTask({
+            status: "pending",
+            lifecycleState: "ready",
+            coordinationStatus: "OPEN",
+            executionActions: [],
+        }));
+        getTaskExecutionAvailabilityApi.mockResolvedValue({
+            executionMode: "suggest_only",
+            canRequest: false,
+            workspace: "organization",
+        });
+
+        render(<WorkTaskDetailView taskId="task-1" />);
+
+        expect(await screen.findByTestId("work-task-allow-ai-blocked")).toHaveTextContent(
+            "An organization admin can change the execution mode."
+        );
+        const allow = screen.getByTestId("work-task-allow-ai");
+        expect(allow).toBeDisabled();
+        fireEvent.click(allow);
+        expect(requestTaskExecutionApi).not.toHaveBeenCalled();
+    });
+
+    it.each([
+        ["awaiting approval", { coordinationStatus: "AWAITING_APPROVAL" as const }],
+        ["completed", { coordinationStatus: "COMPLETED" as const, status: "completed" as const }],
+        ["waiting on a clarification", { status: "waiting_for_input" as const }],
+        ["cancel requested", { cancelRequestedAt: "2026-08-26T11:00:00.000Z" }],
+    ])("does not offer Allow AI tools on a task that is %s", async (_label, overrides) => {
+        getTask.mockResolvedValue(buildTask({
+            status: "pending",
+            lifecycleState: "ready",
+            coordinationStatus: "OPEN",
+            executionActions: [],
+            ...overrides,
+        }));
+
+        render(<WorkTaskDetailView taskId="task-1" />);
+        expect(await screen.findByTestId("work-task-detail")).toBeInTheDocument();
+        expect(screen.queryByTestId("work-task-allow-ai")).not.toBeInTheDocument();
+        expect(getTaskExecutionAvailabilityApi).not.toHaveBeenCalled();
+    });
+
+    it("does not offer Allow AI tools once the task has an execution row", async () => {
+        const task = buildTask({ coordinationStatus: "OPEN", status: "pending", lifecycleState: "ready" });
+        getTask.mockResolvedValue({
+            ...task,
+            executionActions: [{ ...task.executionActions![0], executionState: "succeeded" }],
+        });
+
+        render(<WorkTaskDetailView taskId="task-1" />);
+        expect(await screen.findByTestId("work-task-detail")).toBeInTheDocument();
+        expect(screen.queryByTestId("work-task-allow-ai")).not.toBeInTheDocument();
+        expect(screen.queryByTestId("work-task-retry")).not.toBeInTheDocument();
+    });
+
     it("shows the agent's question and sends the answer", async () => {
         const paused = buildTask({
             status: "waiting_for_input",

@@ -15,4 +15,6 @@ Stop tasks from reading as pending approval forever.
   only, like accepting a suggestion. It no longer writes a `requested` row or
   queues an agent run. That enqueue skipped the write-side suggest_only
   refusal, and outside suggest_only it started a run without a manager
-  request. A manager asks for tools with "Allow AI tools" instead.
+  request. A manager asks for tools with "Allow AI tools" instead: the task
+  detail page now offers it on any open task that has never run, alongside
+  the existing Retry after a failed run.
