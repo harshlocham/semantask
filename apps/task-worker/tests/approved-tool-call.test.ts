@@ -187,6 +187,57 @@ for (const persistentLoopEnabled of [false, true]) {
     });
 }
 
+async function withExecutorResult(result: Awaited<ReturnType<ToolExecutor["execute"]>>, fn: () => Promise<void>) {
+    // Return exactly what ToolExecutor's idempotency guard returns on a
+    // redelivery, which needs a live Mongo connection to reach for real.
+    const original = ToolExecutor.prototype.execute;
+    ToolExecutor.prototype.execute = async () => result;
+    try {
+        await fn();
+    } finally {
+        ToolExecutor.prototype.execute = original;
+    }
+}
+
+test("runTask: a redelivered approved call whose side effect already happened completes instead of failing", async () => {
+    const task = createTask();
+    const registry = new ToolRegistry();
+    registry.register(new RecordingTool("send_email", "Send email", [], { summary: "unused", adapterSuccess: true, evidence: {} }));
+    const runner = createRunner({ task, registry, verifyPasses: false });
+    const recordedSuccess = {
+        summary: "Email sent",
+        adapterSuccess: true,
+        evidence: { toolName: "send_email", idempotentReplay: true, parameters: approvedEmail.parameters },
+    };
+
+    await withMockedFetch(() => withExecutorResult(recordedSuccess, async () => {
+        const outcome = await runner.runTask("task-1", { approvedToolCall: approvedEmail });
+        assert.equal(outcome.completed, true);
+    }));
+
+    assert.equal(task.status, "completed");
+});
+
+test("runTask: a duplicate still in flight is not counted as done", async () => {
+    const task = createTask();
+    const registry = new ToolRegistry();
+    registry.register(new RecordingTool("send_email", "Send email", [], { summary: "unused", adapterSuccess: true, evidence: {} }));
+    const runner = createRunner({ task, registry, verifyPasses: false });
+    const inFlight = {
+        summary: "Skipped duplicate in-flight tool execution.",
+        adapterSuccess: false,
+        evidence: { toolName: "send_email", idempotentReplay: true },
+        error: "duplicate_in_flight",
+    };
+
+    await withMockedFetch(() => withExecutorResult(inFlight, async () => {
+        const outcome = await runner.runTask("task-1", { approvedToolCall: approvedEmail });
+        assert.equal(outcome.completed, false);
+    }));
+
+    assert.equal(task.status, "failed");
+});
+
 test("runTask: approved values that are not valid tool input fail the task without calling the tool", async () => {
     const calls: Array<{ toolName: string; input: Record<string, unknown> }> = [];
     const registry = new ToolRegistry();
