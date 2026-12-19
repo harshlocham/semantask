@@ -3,6 +3,7 @@ import { test } from "node:test";
 import {
     buildApprovalPendingIdempotencyKey,
     buildApprovalPendingPatchAfter,
+    describeFailedRun,
     isApprovalSatisfiedByReviewer,
 } from "../services/approval-pending-action.js";
 import {
@@ -134,4 +135,10 @@ test("without a recorded approval, approval_required still requires one", () => 
     assert.equal(isApprovalSatisfiedByReviewer({ policyOutcome: "approval_required", ...explicit }), false);
     assert.equal(isApprovalSatisfiedByReviewer({ policyOutcome: "approval_required", approvedTaskActionId: "", ...explicit }), false);
     assert.equal(isApprovalSatisfiedByReviewer({ policyOutcome: "approval_required", approvedTaskActionId: null, ...explicit }), false);
+});
+
+test("describeFailedRun: a reviewer-approved run that fails is not logged as a false auto_execute", () => {
+    assert.equal(describeFailedRun(true).event, "execution.approved_run.failed");
+    assert.match(describeFailedRun(true).defaultSummary, /reviewer approved/);
+    assert.equal(describeFailedRun(false).event, "execution.policy.false_auto_execute");
 });

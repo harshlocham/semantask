@@ -125,7 +125,10 @@ Breaking any of these is a product or correctness bug, not a style preference.
    be retried, except for a reviewer-approved single call: once it has run and
    failed, `ToolExecutor` refuses another attempt with
    `APPROVED_CALL_ALREADY_FAILED`, and only a fresh approval (a new key) may
-   retry it.
+   retry it. A replayed success counts as verified only if the earlier run's
+   verification passed (`patch.after.verified` on the row); otherwise it is
+   verified again, so a same-run retry cannot turn a failed verification into
+   a pass.
 9. **Leases and retries preserve duplicate-safety.** `withExecutionLease` is the
    mutex; `ExecutionLeaseBusyError` means "try later", never "done".
 10. **Socket stays transport-oriented.** `apps/socket` must not import Mongoose
@@ -284,6 +287,7 @@ Invariant → pinning test map:
 | approval re-entry: explicit marker, suggest_only stop, approval satisfies require_approval | `apps/task-worker/tests/approval-pending-action.test.ts` |
 | an approved single call runs exactly as approved | `apps/task-worker/tests/approved-tool-call.test.ts` |
 | a failed approved call is not retried without a new approval | `apps/task-worker/tests/approved-call-retry.test.ts` |
+| a redelivered side effect that was verified completes, an unverified one does not | `apps/task-worker/tests/verified-replay.test.ts` |
 | mode gate + thresholds | `apps/task-worker/tests/execution-policy.test.ts` |
 | enqueue refuses under suggest_only | `packages/services/__tests__/task-execution-enqueue.service.test.ts` |
 | ingress stays suggest-first | `packages/services/__tests__/task-intelligence.suggest-only.test.ts` |

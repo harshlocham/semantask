@@ -219,7 +219,7 @@ async function withExecutorResult(
     }
 }
 
-test("runTask: a redelivered approved call whose side effect already happened completes instead of failing", async () => {
+test("runTask: a redelivered approved call whose side effect already ran and was verified completes instead of failing", async () => {
     const task = createTask();
     const registry = new ToolRegistry();
     registry.register(new RecordingTool("send_email", "Send email", [], { summary: "unused", adapterSuccess: true, evidence: {} }));
@@ -227,7 +227,7 @@ test("runTask: a redelivered approved call whose side effect already happened co
     const recordedSuccess = {
         summary: "Email sent",
         adapterSuccess: true,
-        evidence: { toolName: "send_email", idempotentReplay: true, parameters: approvedEmail.parameters },
+        evidence: { toolName: "send_email", idempotentReplay: true, parameters: approvedEmail.parameters, verified: true },
     };
 
     await withMockedFetch(() => withExecutorResult(recordedSuccess, async () => {
@@ -236,6 +236,25 @@ test("runTask: a redelivered approved call whose side effect already happened co
     }));
 
     assert.equal(task.status, "completed");
+});
+
+test("runTask: a replayed approved call that never passed verification is verified again", async () => {
+    const task = createTask();
+    const registry = new ToolRegistry();
+    registry.register(new RecordingTool("send_email", "Send email", [], { summary: "unused", adapterSuccess: true, evidence: {} }));
+    const runner = createRunner({ task, registry, verifyPasses: false });
+    const unverified = {
+        summary: "Email sent",
+        adapterSuccess: true,
+        evidence: { toolName: "send_email", idempotentReplay: true, parameters: approvedEmail.parameters, verified: false },
+    };
+
+    await withMockedFetch(() => withExecutorResult(unverified, async () => {
+        const outcome = await runner.runTask("task-1", { approvedToolCall: approvedEmail });
+        assert.equal(outcome.completed, false);
+    }));
+
+    assert.equal(task.status, "failed");
 });
 
 test("runTask: a duplicate still in flight is not counted as done", async () => {

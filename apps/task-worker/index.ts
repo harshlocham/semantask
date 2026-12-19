@@ -31,6 +31,7 @@ import {
 import {
     buildApprovalPendingIdempotencyKey,
     buildApprovalPendingPatchAfter,
+    describeFailedRun,
     isApprovalSatisfiedByReviewer,
 } from "./services/approval-pending-action.js";
 import { resolveApprovedToolCall, type ApprovedToolCall } from "./services/approved-tool-call.js";
@@ -1244,8 +1245,9 @@ async function processTaskExecutionRequested(payload: NormalizedTaskExecutionReq
                 });
                 taskExecutionCounter.inc({ outcome: outcome.completed ? "succeeded" : "failed" });
                 if (!outcome.completed) {
+                    const failedRun = describeFailedRun(approvalSatisfiedByReviewer);
                     logExecution("warn", {
-                        event: "execution.policy.false_auto_execute",
+                        event: failedRun.event,
                         workerId: WORKER_ID,
                         taskId: payload.taskId,
                         conversationId: payload.conversationId,
@@ -1255,7 +1257,8 @@ async function processTaskExecutionRequested(payload: NormalizedTaskExecutionReq
                         threshold: policyDecision.threshold,
                         failureSummary: outcome.result?.error
                             ?? outcome.result?.summary
-                            ?? "Task failed after auto_execute policy decision.",
+                            ?? failedRun.defaultSummary,
+                        approvedTaskActionId: approvalSatisfiedByReviewer ? payload.approvedTaskActionId : undefined,
                     });
                 }
                 await emitTaskExecutionUpdate({
@@ -1292,7 +1295,7 @@ async function processTaskExecutionRequested(payload: NormalizedTaskExecutionReq
                 taskExecutionCounter.inc({ outcome: "failed" });
                 const message = error instanceof Error ? error.message : "Task execution failed";
                 logExecution("warn", {
-                    event: "execution.policy.false_auto_execute",
+                    event: describeFailedRun(approvalSatisfiedByReviewer).event,
                     workerId: WORKER_ID,
                     taskId: payload.taskId,
                     conversationId: payload.conversationId,
@@ -1301,6 +1304,7 @@ async function processTaskExecutionRequested(payload: NormalizedTaskExecutionReq
                     confidence: policyDecision.confidence,
                     threshold: policyDecision.threshold,
                     failureSummary: message,
+                    approvedTaskActionId: approvalSatisfiedByReviewer ? payload.approvedTaskActionId : undefined,
                 });
                 await emitTaskExecutionUpdate({
                     taskId: payload.taskId,

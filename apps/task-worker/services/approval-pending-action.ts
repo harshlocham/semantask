@@ -76,3 +76,17 @@ export function isApprovalSatisfiedByReviewer(input: {
         && typeof input.approvedTaskActionId === "string"
         && input.approvedTaskActionId.length > 0;
 }
+
+/**
+ * How a run that did not complete is logged. `false_auto_execute` tracks runs
+ * the policy let through on its own; a run a reviewer approved is not one, so
+ * it gets its own event instead of skewing that signal.
+ */
+export function describeFailedRun(approvalSatisfiedByReviewer: boolean): {
+    event: "execution.approved_run.failed" | "execution.policy.false_auto_execute";
+    defaultSummary: string;
+} {
+    return approvalSatisfiedByReviewer
+        ? { event: "execution.approved_run.failed", defaultSummary: "Task failed after a reviewer approved the run." }
+        : { event: "execution.policy.false_auto_execute", defaultSummary: "Task failed after auto_execute policy decision." };
+}

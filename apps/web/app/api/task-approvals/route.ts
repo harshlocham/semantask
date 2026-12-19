@@ -22,7 +22,7 @@ import { Conversation } from "@/models/Conversation";
 import TaskModel from "@/models/Task";
 
 const decisionSchema = z.object({
-    taskActionId: z.string().min(1),
+    taskActionId: z.string().regex(/^[a-f0-9]{24}$/i, "taskActionId must be an ObjectId"),
     decision: z.enum(["approve", "reject"]),
     reason: z.string().max(2000).optional(),
     reviewerComment: z.string().max(2000).optional(),
@@ -152,7 +152,14 @@ export async function POST(req: NextRequest) {
         const guard = await requireAuthUser();
         if (guard.response) return guard.response;
 
-        const parse = decisionSchema.safeParse(await req.json());
+        let rawBody: unknown;
+        try {
+            rawBody = await req.json();
+        } catch {
+            return NextResponse.json({ error: "Invalid JSON payload" }, { status: 400 });
+        }
+
+        const parse = decisionSchema.safeParse(rawBody);
         if (!parse.success) {
             return NextResponse.json({ error: "Invalid approval decision payload" }, { status: 400 });
         }

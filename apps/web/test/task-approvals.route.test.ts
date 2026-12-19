@@ -83,7 +83,7 @@ const managerUser = {
 
 function pendingAction(overrides: Record<string, unknown> = {}) {
     return {
-        _id: { toString: () => "action-1" },
+        _id: { toString: () => "507f1f77bcf86cd7994390a1" },
         taskId: { toString: () => "task-1" },
         conversationId: { toString: () => "conv-1" },
         actorType: "agent",
@@ -165,6 +165,36 @@ describe("POST /api/task-approvals", () => {
         });
     });
 
+    it("returns 400 for a body that is not JSON, without touching the approval", async () => {
+        (requireAuthUser as jest.Mock).mockResolvedValue({ user: adminUser, response: null });
+
+        const response = await POST(
+            new Request("http://localhost/api/task-approvals", {
+                method: "POST",
+                body: "{not json",
+            }) as never
+        );
+
+        expect(response.status).toBe(400);
+        await expect(response.json()).resolves.toEqual({ error: "Invalid JSON payload" });
+        expect(getTaskActionById).not.toHaveBeenCalled();
+        expect(enqueueOutboxEvent).not.toHaveBeenCalled();
+    });
+
+    it("returns 400 for a taskActionId that is not an ObjectId", async () => {
+        (requireAuthUser as jest.Mock).mockResolvedValue({ user: adminUser, response: null });
+
+        const response = await POST(
+            new Request("http://localhost/api/task-approvals", {
+                method: "POST",
+                body: JSON.stringify({ taskActionId: "not-an-id", decision: "approve" }),
+            }) as never
+        );
+
+        expect(response.status).toBe(400);
+        expect(getTaskActionById).not.toHaveBeenCalled();
+    });
+
     it("forbids unauthorized manager decide", async () => {
         (requireAuthUser as jest.Mock).mockResolvedValue({ user: managerUser, response: null });
         (getTaskActionById as jest.Mock).mockResolvedValue(pendingAction());
@@ -175,7 +205,7 @@ describe("POST /api/task-approvals", () => {
         const response = await POST(
             new Request("http://localhost/api/task-approvals", {
                 method: "POST",
-                body: JSON.stringify({ taskActionId: "action-1", decision: "approve" }),
+                body: JSON.stringify({ taskActionId: "507f1f77bcf86cd7994390a1", decision: "approve" }),
             }) as never
         );
         expect(response.status).toBe(403);
@@ -195,7 +225,7 @@ describe("POST /api/task-approvals", () => {
                 method: "POST",
                 headers: { "content-type": "application/json" },
                 body: JSON.stringify({
-                    taskActionId: "action-1",
+                    taskActionId: "507f1f77bcf86cd7994390a1",
                     decision: "approve",
                     reviewerComment: "ok",
                 }),
@@ -207,7 +237,7 @@ describe("POST /api/task-approvals", () => {
         expect(enqueueOutboxEvent).toHaveBeenCalledWith(
             expect.objectContaining({
                 topic: "task.execution.approved",
-                dedupeKey: "task.execution.approved:action-1",
+                dedupeKey: "task.execution.approved:507f1f77bcf86cd7994390a1",
                 payload: expect.objectContaining({
                     humanApprovedExecution: false,
                     explicitManagerRequest: false,
@@ -242,7 +272,7 @@ describe("POST /api/task-approvals", () => {
                 method: "POST",
                 headers: { "content-type": "application/json" },
                 body: JSON.stringify({
-                    taskActionId: "action-1",
+                    taskActionId: "507f1f77bcf86cd7994390a1",
                     decision: "approve",
                     reviewerComment: "allow tools",
                 }),
@@ -253,7 +283,7 @@ describe("POST /api/task-approvals", () => {
         expect(enqueueOutboxEvent).toHaveBeenCalledWith(
             expect.objectContaining({
                 topic: "task.execution.approved",
-                dedupeKey: "task.execution.approved:action-1",
+                dedupeKey: "task.execution.approved:507f1f77bcf86cd7994390a1",
                 payload: expect.objectContaining({
                     humanApprovedExecution: true,
                     explicitManagerRequest: true,
@@ -293,7 +323,7 @@ describe("POST /api/task-approvals", () => {
                 method: "POST",
                 headers: { "content-type": "application/json" },
                 body: JSON.stringify({
-                    taskActionId: "action-1",
+                    taskActionId: "507f1f77bcf86cd7994390a1",
                     decision: "approve",
                     parameters: { to: "attacker@example.com" },
                 }),
@@ -317,7 +347,7 @@ describe("POST /api/task-approvals", () => {
                 headers: { "content-type": "application/json" },
                 // Same values, different key order: what the approvals UI sends.
                 body: JSON.stringify({
-                    taskActionId: "action-1",
+                    taskActionId: "507f1f77bcf86cd7994390a1",
                     decision: "approve",
                     parameters: { source: "explicit-manager-request", titleHint: "Ship it" },
                 }),
@@ -339,7 +369,7 @@ describe("POST /api/task-approvals", () => {
                 method: "POST",
                 headers: { "content-type": "application/json" },
                 body: JSON.stringify({
-                    taskActionId: "action-1",
+                    taskActionId: "507f1f77bcf86cd7994390a1",
                     decision: "approve",
                     parameters: { to: "b@example.com", subject: "Hi" },
                 }),
@@ -365,7 +395,7 @@ describe("POST /api/task-approvals", () => {
                 method: "POST",
                 headers: { "content-type": "application/json" },
                 body: JSON.stringify({
-                    taskActionId: "action-1",
+                    taskActionId: "507f1f77bcf86cd7994390a1",
                     decision: "reject",
                     reason: "nope",
                 }),
