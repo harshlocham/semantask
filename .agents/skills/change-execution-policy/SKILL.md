@@ -67,6 +67,10 @@ side effects under `suggest_only`.
      end in a block. `getTaskExecutionRequestAvailability` (behind
      `GET /api/tasks/:id/request-execution`) tells the UI to disable the action.
      Both resolve the mode with the same helper, so they cannot disagree.
+   - Web never writes `task.execution.requested` to the outbox directly; it
+     goes through `enqueueTaskExecutionRequested`, so the write-side
+     suggest_only refusal sees every enqueue. Creating a task by hand
+     (`POST /api/tasks`) enqueues nothing.
    - A reviewer's approval of an explicit manager request (`approvedTaskActionId`
      plus `approvedExplicitManagerRequest`, both set only by
      `processTaskExecutionApproved`) satisfies `approval_required`, including the
