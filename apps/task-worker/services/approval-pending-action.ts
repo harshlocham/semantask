@@ -67,12 +67,44 @@ export function buildApprovalPendingIdempotencyKey(input: ApprovalPendingInput):
  */
 export function isApprovalSatisfiedByReviewer(input: {
     policyOutcome: string;
+} & ReviewerApprovalIdentity): boolean {
+    return input.policyOutcome === "approval_required" && isReviewerApprovedRun(input);
+}
+
+export type ReviewerApprovalIdentity = {
     approvedTaskActionId?: string | null;
     approvedExplicitManagerRequest?: boolean;
     approvedSingleToolCall?: boolean;
-}): boolean {
-    return input.policyOutcome === "approval_required"
-        && (input.approvedExplicitManagerRequest === true || input.approvedSingleToolCall === true)
+};
+
+/**
+ * Whether this run is the approved re-entry of a reviewer approval, whatever
+ * the policy decided this time. Under auto_execute the policy can return
+ * `auto_execute` for an approved re-entry, so the policy outcome alone does
+ * not say whether a reviewer approved the run. Used only to describe a run;
+ * gating goes through isApprovalSatisfiedByReviewer.
+ */
+export function isReviewerApprovedRun(input: ReviewerApprovalIdentity): boolean {
+    return (input.approvedExplicitManagerRequest === true || input.approvedSingleToolCall === true)
         && typeof input.approvedTaskActionId === "string"
         && input.approvedTaskActionId.length > 0;
+}
+
+/**
+ * How a run that did not complete is logged. `false_auto_execute` tracks runs
+ * the policy let through on its own; a run a reviewer approved is not one, so
+ * it gets its own event instead of skewing that signal.
+ */
+export function describeFailedRun(input: ReviewerApprovalIdentity): {
+    event: "execution.approved_run.failed" | "execution.policy.false_auto_execute";
+    defaultSummary: string;
+    approvedTaskActionId?: string;
+} {
+    return isReviewerApprovedRun(input)
+        ? {
+            event: "execution.approved_run.failed",
+            defaultSummary: "Task failed after a reviewer approved the run.",
+            approvedTaskActionId: input.approvedTaskActionId ?? undefined,
+        }
+        : { event: "execution.policy.false_auto_execute", defaultSummary: "Task failed after auto_execute policy decision." };
 }

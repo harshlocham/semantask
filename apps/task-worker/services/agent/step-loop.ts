@@ -1817,26 +1817,9 @@ Reply to confirm receipt or contact support if you have questions.
             context.observed = await this.toolExecutor.observe(context, executed);
             await this.shadow.persistShadowExecutionState(task, { type: "TOOL_VERIFIED" });
             // A redelivered event re-runs this call; ToolExecutor then returns
-            // the recorded success instead of calling the tool again. That
-            // cached result has no provider response to verify, but the side
-            // effect already happened, so it counts as done.
-            const replayedSuccess = executed.adapterSuccess === true
-                && Boolean(executed.evidence)
-                && typeof executed.evidence === "object"
-                && (executed.evidence as Record<string, unknown>).idempotentReplay === true;
-            if (replayedSuccess) {
-                logExecution("info", {
-                    event: "execution.approved_call.replayed",
-                    workerId: this.ctx.workerId,
-                    runId,
-                    taskId,
-                    toolName: approved.toolName,
-                    approvedTaskActionId: approved.taskActionId,
-                });
-            }
-            context.verification = replayedSuccess
-                ? { success: true, confidence: 1 }
-                : await this.toolExecutor.verify(context.observed, context);
+            // the recorded success instead of calling the tool again, and
+            // verify() counts it as done if it passed verification before.
+            context.verification = await this.toolExecutor.verify(context.observed, context);
 
             if (!context.verification.success) {
                 await this.appendCheckpoint(task, {

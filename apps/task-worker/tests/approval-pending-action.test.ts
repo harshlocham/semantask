@@ -3,6 +3,7 @@ import { test } from "node:test";
 import {
     buildApprovalPendingIdempotencyKey,
     buildApprovalPendingPatchAfter,
+    describeFailedRun,
     isApprovalSatisfiedByReviewer,
 } from "../services/approval-pending-action.js";
 import {
@@ -134,4 +135,34 @@ test("without a recorded approval, approval_required still requires one", () => 
     assert.equal(isApprovalSatisfiedByReviewer({ policyOutcome: "approval_required", ...explicit }), false);
     assert.equal(isApprovalSatisfiedByReviewer({ policyOutcome: "approval_required", approvedTaskActionId: "", ...explicit }), false);
     assert.equal(isApprovalSatisfiedByReviewer({ policyOutcome: "approval_required", approvedTaskActionId: null, ...explicit }), false);
+});
+
+test("describeFailedRun: a reviewer-approved run that fails is not logged as a false auto_execute", () => {
+    const approvedRun = describeFailedRun({ approvedTaskActionId: "row-1", approvedExplicitManagerRequest: true });
+    assert.equal(approvedRun.event, "execution.approved_run.failed");
+    assert.match(approvedRun.defaultSummary, /reviewer approved/);
+    assert.equal(approvedRun.approvedTaskActionId, "row-1");
+
+    const approvedCall = describeFailedRun({ approvedTaskActionId: "row-2", approvedSingleToolCall: true });
+    assert.equal(approvedCall.event, "execution.approved_run.failed");
+    assert.equal(approvedCall.approvedTaskActionId, "row-2");
+
+    const policyRun = describeFailedRun({});
+    assert.equal(policyRun.event, "execution.policy.false_auto_execute");
+    assert.equal(policyRun.approvedTaskActionId, undefined);
+});
+
+test("describeFailedRun: an approved re-entry that policy passed as auto_execute is still a reviewer-approved run", () => {
+    const identity = { approvedTaskActionId: "row-1", approvedExplicitManagerRequest: true };
+    // Under auto_execute the policy can return auto_execute for the approved
+    // re-entry, so the gate reports no reviewer approval...
+    assert.equal(isApprovalSatisfiedByReviewer({ policyOutcome: "auto_execute", ...identity }), false);
+    // ...but a failure must still be logged as a reviewer-approved run.
+    assert.equal(describeFailedRun(identity).event, "execution.approved_run.failed");
+});
+
+test("describeFailedRun: an approval marker without its row id is not a reviewer-approved run", () => {
+    assert.equal(describeFailedRun({ approvedExplicitManagerRequest: true }).event, "execution.policy.false_auto_execute");
+    assert.equal(describeFailedRun({ approvedTaskActionId: "", approvedSingleToolCall: true }).event, "execution.policy.false_auto_execute");
+    assert.equal(describeFailedRun({ approvedTaskActionId: "row-1" }).event, "execution.policy.false_auto_execute");
 });

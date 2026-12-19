@@ -31,6 +31,7 @@ import {
 import {
     buildApprovalPendingIdempotencyKey,
     buildApprovalPendingPatchAfter,
+    describeFailedRun,
     isApprovalSatisfiedByReviewer,
 } from "./services/approval-pending-action.js";
 import { resolveApprovedToolCall, type ApprovedToolCall } from "./services/approved-tool-call.js";
@@ -961,12 +962,18 @@ async function processTaskExecutionRequested(payload: NormalizedTaskExecutionReq
             humanApprovedExecution: payload.humanApprovedExecution,
         });
 
-    const approvalSatisfiedByReviewer = isApprovalSatisfiedByReviewer({
-        policyOutcome: policyDecision.outcome,
+    const reviewerApproval = {
         approvedTaskActionId: payload.approvedTaskActionId,
         approvedExplicitManagerRequest: payload.approvedExplicitManagerRequest,
         approvedSingleToolCall: Boolean(payload.approvedToolCall),
+    };
+    const approvalSatisfiedByReviewer = isApprovalSatisfiedByReviewer({
+        policyOutcome: policyDecision.outcome,
+        ...reviewerApproval,
     });
+    // Describes a failed run. Not a gate: an approved re-entry can pass policy
+    // as auto_execute, and it is still a run a reviewer approved.
+    const failedRun = describeFailedRun(reviewerApproval);
     if (approvalSatisfiedByReviewer) {
         logExecution("info", {
             event: "execution.policy.approval_satisfied",
@@ -1245,7 +1252,7 @@ async function processTaskExecutionRequested(payload: NormalizedTaskExecutionReq
                 taskExecutionCounter.inc({ outcome: outcome.completed ? "succeeded" : "failed" });
                 if (!outcome.completed) {
                     logExecution("warn", {
-                        event: "execution.policy.false_auto_execute",
+                        event: failedRun.event,
                         workerId: WORKER_ID,
                         taskId: payload.taskId,
                         conversationId: payload.conversationId,
@@ -1255,7 +1262,8 @@ async function processTaskExecutionRequested(payload: NormalizedTaskExecutionReq
                         threshold: policyDecision.threshold,
                         failureSummary: outcome.result?.error
                             ?? outcome.result?.summary
-                            ?? "Task failed after auto_execute policy decision.",
+                            ?? failedRun.defaultSummary,
+                        approvedTaskActionId: failedRun.approvedTaskActionId,
                     });
                 }
                 await emitTaskExecutionUpdate({
@@ -1292,7 +1300,7 @@ async function processTaskExecutionRequested(payload: NormalizedTaskExecutionReq
                 taskExecutionCounter.inc({ outcome: "failed" });
                 const message = error instanceof Error ? error.message : "Task execution failed";
                 logExecution("warn", {
-                    event: "execution.policy.false_auto_execute",
+                    event: failedRun.event,
                     workerId: WORKER_ID,
                     taskId: payload.taskId,
                     conversationId: payload.conversationId,
@@ -1301,6 +1309,7 @@ async function processTaskExecutionRequested(payload: NormalizedTaskExecutionReq
                     confidence: policyDecision.confidence,
                     threshold: policyDecision.threshold,
                     failureSummary: message,
+                    approvedTaskActionId: failedRun.approvedTaskActionId,
                 });
                 await emitTaskExecutionUpdate({
                     taskId: payload.taskId,

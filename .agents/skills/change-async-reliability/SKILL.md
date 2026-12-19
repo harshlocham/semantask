@@ -66,6 +66,10 @@ create duplicate external side effects, per ADR-002.
    - A failed reservation is re-claimed and retried, except for a
      reviewer-approved single call, which `ToolExecutor` refuses with
      `APPROVED_CALL_ALREADY_FAILED` (`tests/approved-call-retry.test.ts`).
+   - A replayed success has no provider response. `ToolExecutor.verify` counts
+     it as verified only when the earlier run's verification passed and was
+     recorded on the row (`patch.after.verified`); see
+     `tests/verified-replay.test.ts`.
    - `tests/idempotent-tool-execution.test.ts` currently duplicates a simplified
      key helper (`JSON.stringify`); when changing canonicalization, update
      production `stableStringify` and align or replace that test twin.

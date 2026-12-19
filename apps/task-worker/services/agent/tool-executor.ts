@@ -32,6 +32,26 @@ import type {
     VerificationOutcome,
 } from "./types.js";
 
+function asPlainRecord(value: unknown): Record<string, unknown> {
+    return value && typeof value === "object" && !Array.isArray(value)
+        ? (value as Record<string, unknown>)
+        : {};
+}
+
+/**
+ * A replay of a call whose side effect ran and passed verification in an
+ * earlier run. The replay carries no provider response to verify again, so the
+ * earlier verification stands. A replay of a call that succeeded but was never
+ * verified does not count: a same-run retry after a failed verification reuses
+ * the key, and must not turn that failure into a pass.
+ */
+export function isVerifiedReplay(result: ActionExecutionResult): boolean {
+    const evidence = asPlainRecord(result.evidence);
+    return result.adapterSuccess === true
+        && evidence.idempotentReplay === true
+        && evidence.verified === true;
+}
+
 export function extractExternalIds(evidence: unknown): Record<string, string> {
     const ids: Record<string, string> = {};
     if (!evidence || typeof evidence !== "object") {
@@ -218,6 +238,7 @@ export class ToolExecutor {
                         toolName: payload.toolName,
                         idempotentReplay: true,
                         parameters: existing.parameters ?? {},
+                        verified: asPlainRecord(asPlainRecord(existing.patch).after).verified === true,
                     },
                 },
             };
@@ -270,6 +291,7 @@ export class ToolExecutor {
                             toolName: payload.toolName,
                             idempotentReplay: true,
                             parameters: existing.parameters ?? {},
+                            verified: asPlainRecord(asPlainRecord(existing.patch).after).verified === true,
                         },
                     },
                 };
@@ -828,6 +850,30 @@ export class ToolExecutor {
     }
 
     async verify(result: ActionExecutionResult, context: LoopContext): Promise<VerificationOutcome> {
+        if (isVerifiedReplay(result)) {
+            logExecution("info", {
+                event: "tool.verify.replayed",
+                workerId: this.ctx.workerId,
+                runId: this.ctx.currentRunId ?? undefined,
+                taskId: context.task?._id?.toString?.(),
+                toolName: context.action.toolName,
+            });
+            return {
+                success: true,
+                confidence: 1,
+                validationLog: {
+                    validator: "idempotent_replay",
+                    passed: true,
+                    checks: [{
+                        name: "verified_in_earlier_run",
+                        passed: true,
+                        details: "The side effect already ran and passed verification; it was not repeated.",
+                    }],
+                    evaluatedAt: new Date().toISOString(),
+                },
+            };
+        }
+
         const validationLog = this.ctx.taskSuccessRegistry.validate(context.action.toolName as TaskExecutionActionType, context.task, result);
         const passedChecks = validationLog.checks.filter((check) => check.passed).length;
         const totalChecks = validationLog.checks.length;
@@ -841,10 +887,42 @@ export class ToolExecutor {
             totalChecks,
         });
 
+        if (validationLog.passed) {
+            await this.markIdempotentExecutionVerified(result, context);
+        }
+
         return {
             success: validationLog.passed,
             confidence,
             validationLog,
         };
+    }
+
+    /**
+     * Record on the idempotency row that this side effect passed verification,
+     * so a redelivered event that replays it can count it as done. A failed
+     * write only means a later replay is verified again, as before.
+     */
+    private async markIdempotentExecutionVerified(result: ActionExecutionResult, context: LoopContext): Promise<void> {
+        const metadata = asPlainRecord(asPlainRecord(result.evidence).metadata);
+        const idempotencyKey = typeof metadata.idempotencyKey === "string" ? metadata.idempotencyKey : null;
+        if (!idempotencyKey || mongoose.connection.readyState !== 1) {
+            return;
+        }
+        try {
+            await TaskActionModel.updateOne(
+                { idempotencyKey, executionState: "succeeded" },
+                { $set: { "patch.after.verified": true } }
+            ).exec();
+        } catch (error) {
+            logExecution("warn", {
+                event: "tool.verify.mark_failed",
+                workerId: this.ctx.workerId,
+                runId: this.ctx.currentRunId ?? undefined,
+                taskId: context.task?._id?.toString?.(),
+                toolName: context.action.toolName,
+                error: error instanceof Error ? error.message : String(error),
+            });
+        }
     }
 }
