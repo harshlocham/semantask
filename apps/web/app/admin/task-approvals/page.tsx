@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -42,14 +42,19 @@ export default function AdminTaskApprovalsPage() {
     const [error, setError] = useState<string | null>(null);
     const [commentsById, setCommentsById] = useState<Record<string, string>>({});
     const [paramsById, setParamsById] = useState<Record<string, string>>({});
+    // Only the newest load may update state, so a slow response for an older
+    // filter cannot replace the list for the conversation now in the input.
+    const latestLoadRef = useRef(0);
 
     const loadApprovals = useCallback(async () => {
+        const load = ++latestLoadRef.current;
         setLoading(true);
         setError(null);
         try {
             const response = await getTaskApprovals({
                 conversationId,
             });
+            if (load !== latestLoadRef.current) return;
             setApprovals(response.approvals);
             setCommentsById((current) => {
                 const next = { ...current };
@@ -70,9 +75,12 @@ export default function AdminTaskApprovalsPage() {
                 return next;
             });
         } catch (loadError) {
+            if (load !== latestLoadRef.current) return;
             setError(loadError instanceof Error ? loadError.message : "Failed to load approvals");
         } finally {
-            setLoading(false);
+            if (load === latestLoadRef.current) {
+                setLoading(false);
+            }
         }
     }, [conversationId]);
 
