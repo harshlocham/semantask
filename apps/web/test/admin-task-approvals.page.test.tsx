@@ -106,4 +106,64 @@ describe("AdminTaskApprovalsPage", () => {
         expect(screen.queryByText(`Conversation ${FIRST}`)).not.toBeInTheDocument();
         expect(screen.getByText("Pending Requests (1)")).toBeInTheDocument();
     });
+
+    it("reloads with the current filter when a decision finishes after the filter changed", async () => {
+        const FIRST = "507f1f77bcf86cd799439014";
+        const SECOND = "507f1f77bcf86cd799439024";
+        const approval = (id: string, conversationId: string) => ({
+            _id: id,
+            taskId: `task-${id}`,
+            conversationId,
+            actorType: "agent",
+            actorId: null,
+            actionType: "tool_call",
+            toolName: "send_email",
+            messageId: null,
+            parameters: {},
+            executionState: "approval_pending",
+            summary: null,
+            error: null,
+            patch: { before: null, after: null },
+            reason: "Approval required",
+            idempotencyKey: `idem-${id}`,
+            createdAt: "2026-08-08T10:00:00.000Z",
+        });
+        getTaskApprovals.mockImplementation((options: unknown) => {
+            const conversationId = (options as { conversationId?: string }).conversationId;
+            if (conversationId === FIRST) {
+                return Promise.resolve({ approvals: [approval("a1", FIRST)] });
+            }
+            if (conversationId === SECOND) {
+                return Promise.resolve({ approvals: [approval("a2", SECOND)] });
+            }
+            return Promise.resolve({ approvals: [] });
+        });
+        let finishDecision: (value: unknown) => void = () => undefined;
+        decideTaskApproval.mockImplementation(
+            () =>
+                new Promise((resolve) => {
+                    finishDecision = resolve;
+                })
+        );
+
+        render(<AdminTaskApprovalsPage />);
+        const input = screen.getByPlaceholderText("Filter by conversation");
+        fireEvent.change(input, { target: { value: FIRST } });
+        expect(await screen.findByText(`Conversation ${FIRST}`)).toBeInTheDocument();
+
+        fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+        await waitFor(() => expect(decideTaskApproval).toHaveBeenCalledTimes(1));
+
+        fireEvent.change(input, { target: { value: SECOND } });
+        expect(await screen.findByText(`Conversation ${SECOND}`)).toBeInTheDocument();
+
+        await act(async () => {
+            finishDecision({});
+            await new Promise((resolve) => setTimeout(resolve, 20));
+        });
+
+        expect(getTaskApprovals).toHaveBeenLastCalledWith({ conversationId: SECOND });
+        expect(screen.getByText(`Conversation ${SECOND}`)).toBeInTheDocument();
+        expect(screen.queryByText(`Conversation ${FIRST}`)).not.toBeInTheDocument();
+    });
 });

@@ -84,7 +84,12 @@ export default function AdminTaskApprovalsPage() {
         }
     }, [conversationId]);
 
+    // decide() awaits a network call, and the filter may change meanwhile.
+    // Reload through this ref so it uses the current filter, not the one
+    // captured when the decision started.
+    const loadApprovalsRef = useRef(loadApprovals);
     useEffect(() => {
+        loadApprovalsRef.current = loadApprovals;
         void loadApprovals();
     }, [loadApprovals]);
 
@@ -117,7 +122,7 @@ export default function AdminTaskApprovalsPage() {
                 reviewerComment: commentsById[item._id] || undefined,
                 parameters: parsedParameters,
             });
-            await loadApprovals();
+            await loadApprovalsRef.current();
         } catch (decisionError) {
             setError(decisionError instanceof Error ? decisionError.message : "Failed to update approval decision");
         } finally {
