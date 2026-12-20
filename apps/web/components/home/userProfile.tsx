@@ -36,7 +36,7 @@ const UserProfile = () => {
             </DialogTrigger>
             <DialogContent className="sm:max-w-[425px] bg-[hsl(var(--card))] shadow-xl rounded-xl">
                 <DialogHeader>
-                    <DialogTitle>Change your Profile picture</DialogTitle>
+                    <DialogTitle>Change your profile picture</DialogTitle>
                     <DialogDescription>
                         Upload a new profile picture for your account.
                     </DialogDescription>
