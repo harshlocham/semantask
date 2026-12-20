@@ -72,7 +72,10 @@ export function WorkBoardView() {
     const highlightedTaskId = searchParams.get("task");
     const queryConversationId = searchParams.get("conversationId")?.trim() ?? "";
     const conversationFilter = useConversationIdFilter(queryConversationId);
-    const setConversationId = conversationFilter.setInput;
+    const setConversationInput = conversationFilter.setInput;
+    // URL and deep-link ids are applied as given; only typing waits for a
+    // complete id.
+    const setConversationId = conversationFilter.applyNow;
     const [page, setPage] = useState(1);
     const [dueFilter, setDueFilter] = useState<"all" | "overdue" | "none">("all");
     const [priorityFilter, setPriorityFilter] = useState("");
@@ -206,7 +209,7 @@ export function WorkBoardView() {
                                 data-testid="work-board-conversation"
                                 value={conversationFilter.input}
                                 onChange={(event) => {
-                                    if (setConversationId(event.target.value)) setPage(1);
+                                    if (setConversationInput(event.target.value)) setPage(1);
                                 }}
                                 placeholder={organizationId ? "Optional filter" : "Required for personal"}
                                 aria-invalid={conversationFilter.incomplete || undefined}

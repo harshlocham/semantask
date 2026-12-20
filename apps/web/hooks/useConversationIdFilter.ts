@@ -27,13 +27,27 @@ export type ConversationIdFilter = {
     applied: string | undefined;
     /** The input holds a partial id that is not applied yet. */
     incomplete: boolean;
-    /** Update the input. Returns true when the applied filter changed. */
+    /**
+     * Update the input as the user types. Applies only an empty or complete
+     * id. Returns true when the applied filter changed.
+     */
     setInput: (value: string) => boolean;
+    /**
+     * Apply a value as given, complete or not: for an id that comes from
+     * navigation (a `?conversationId=` link) or from the server. A malformed
+     * link then reaches the server and is refused, instead of the view quietly
+     * keeping or widening the previous scope.
+     */
+    applyNow: (value: string) => void;
 };
 
+/**
+ * `initial` is applied as given, like `applyNow`: it comes from navigation,
+ * not typing.
+ */
 export function useConversationIdFilter(initial = ""): ConversationIdFilter {
     const [input, setInputState] = useState(initial);
-    const [applied, setApplied] = useState(() => appliedValue(initial) ?? "");
+    const [applied, setApplied] = useState(() => initial.trim());
     const appliedRef = useRef(applied);
 
     // Stable identity, so effects can list it without re-running.
@@ -46,12 +60,22 @@ export function useConversationIdFilter(initial = ""): ConversationIdFilter {
         return true;
     }, []);
 
+    const applyNow = useCallback((value: string) => {
+        const next = value.trim();
+        setInputState(value);
+        appliedRef.current = next;
+        setApplied(next);
+    }, []);
+
     const trimmedInput = input.trim();
     return {
         input,
         applied: applied || undefined,
-        incomplete: trimmedInput !== "" && !isCompleteConversationId(trimmedInput),
+        incomplete: trimmedInput !== ""
+            && trimmedInput !== applied
+            && !isCompleteConversationId(trimmedInput),
         setInput,
+        applyNow,
     };
 }
 

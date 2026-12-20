@@ -170,6 +170,21 @@ describe("GET /api/task-approvals", () => {
         }
     );
 
+    it.each(["%20", "%20%20%20"])(
+        "returns 400 for a whitespace-only conversationId %p instead of widening to the global queue",
+        async (encoded) => {
+            (requireAuthUser as jest.Mock).mockResolvedValue({ user: adminUser, response: null });
+            (getPendingApprovalTaskActions as jest.Mock).mockResolvedValue([pendingAction()]);
+
+            const response = await GET(
+                new Request(`http://localhost/api/task-approvals?conversationId=${encoded}`) as never
+            );
+            expect(response.status).toBe(400);
+            expect(getPendingApprovalTaskActions).not.toHaveBeenCalled();
+            expect(getPendingApprovalTaskActionsForOrganization).not.toHaveBeenCalled();
+        }
+    );
+
     it("treats an empty conversationId as absent", async () => {
         (requireAuthUser as jest.Mock).mockResolvedValue({ user: adminUser, response: null });
         (getPendingApprovalTaskActions as jest.Mock).mockResolvedValue([pendingAction()]);

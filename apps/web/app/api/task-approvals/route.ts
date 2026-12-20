@@ -96,7 +96,13 @@ export async function GET(req: NextRequest) {
     if (guard.response) return guard.response;
 
     const { searchParams } = new URL(req.url);
-    const conversationId = searchParams.get("conversationId")?.trim() || undefined;
+    // Only an omitted or empty value means "no conversation filter". Anything
+    // else must be a well-formed id, so a whitespace-only value cannot widen
+    // the scope to the org or global queue.
+    const rawConversationId = searchParams.get("conversationId");
+    const conversationId = rawConversationId === null || rawConversationId === ""
+        ? undefined
+        : rawConversationId;
     const organizationId = searchParams.get("organizationId") ?? undefined;
     const isPlatformAdmin = guard.user.role === "admin";
 

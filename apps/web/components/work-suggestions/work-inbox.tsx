@@ -118,7 +118,10 @@ export function WorkInboxView() {
     const highlightedSuggestionId = searchParams.get("suggestion");
     const queryConversationId = searchParams.get("conversationId")?.trim() ?? "";
     const conversationFilter = useConversationIdFilter(queryConversationId);
-    const setConversationId = conversationFilter.setInput;
+    const setConversationInput = conversationFilter.setInput;
+    // URL and deep-link ids are applied as given; only typing waits for a
+    // complete id.
+    const setConversationId = conversationFilter.applyNow;
     const [status, setStatus] = useState<"" | WorkSuggestionStatus>("proposed");
     const [page, setPage] = useState(1);
     const [deepLinkResolved, setDeepLinkResolved] = useState(!highlightedSuggestionId);
@@ -446,7 +449,7 @@ export function WorkInboxView() {
                         className="h-8 rounded-lg text-[13px]"
                         value={conversationFilter.input}
                         onChange={(event) => {
-                            if (setConversationId(event.target.value)) setPage(1);
+                            if (setConversationInput(event.target.value)) setPage(1);
                         }}
                         placeholder={organizationId ? "Optional conversation id" : "Required for personal"}
                         aria-invalid={conversationFilter.incomplete || undefined}

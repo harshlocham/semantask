@@ -624,6 +624,27 @@ describe("WorkInboxView", () => {
             expect(listWorkSuggestions).not.toHaveBeenCalled();
         });
 
+        it("sends a malformed ?conversationId= link to the server instead of widening to the org list", async () => {
+            window.localStorage.setItem("semantask.activeOrganizationId", ORG_ID);
+            mockInboxSearch.value = "conversationId=not-a-conversation";
+            listWorkSuggestions.mockImplementation(async (params: unknown) => {
+                if ((params as { conversationId?: string }).conversationId) {
+                    throw new ApiHttpError(403, "Forbidden");
+                }
+                return emptyPage;
+            });
+
+            renderWithQuery(<WorkInboxView />);
+
+            expect(await screen.findByTestId("work-inbox-error")).toHaveTextContent(
+                "You don't have access to that conversation, or it doesn't exist."
+            );
+            for (const [args] of listWorkSuggestions.mock.calls as Array<[{ conversationId?: string }]>) {
+                expect(args.conversationId).toBe("not-a-conversation");
+            }
+            expect(screen.queryByTestId("work-inbox-conversation-hint")).not.toBeInTheDocument();
+        });
+
         it("explains a refused conversation instead of showing a bare Forbidden", async () => {
             listWorkSuggestions.mockRejectedValue(new ApiHttpError(403, "Forbidden"));
 
