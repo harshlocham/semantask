@@ -1,11 +1,15 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { decideTaskApproval, getTaskApprovals, type TaskApprovalRecord } from "@/lib/utils/api";
+import {
+    INCOMPLETE_CONVERSATION_ID_HINT,
+    useConversationIdFilter,
+} from "@/hooks/useConversationIdFilter";
 
 function formatTimestamp(iso: string) {
     const value = new Date(iso);
@@ -31,20 +35,26 @@ function getPolicySummary(item: TaskApprovalRecord) {
 
 export default function AdminTaskApprovalsPage() {
     const [approvals, setApprovals] = useState<TaskApprovalRecord[]>([]);
-    const [conversationId, setConversationId] = useState("");
+    const conversationFilter = useConversationIdFilter();
+    const conversationId = conversationFilter.applied;
     const [loading, setLoading] = useState(false);
     const [actingId, setActingId] = useState<string | null>(null);
     const [error, setError] = useState<string | null>(null);
     const [commentsById, setCommentsById] = useState<Record<string, string>>({});
     const [paramsById, setParamsById] = useState<Record<string, string>>({});
+    // Only the newest load may update state, so a slow response for an older
+    // filter cannot replace the list for the conversation now in the input.
+    const latestLoadRef = useRef(0);
 
     const loadApprovals = useCallback(async () => {
+        const load = ++latestLoadRef.current;
         setLoading(true);
         setError(null);
         try {
             const response = await getTaskApprovals({
-                conversationId: conversationId.trim() || undefined,
+                conversationId,
             });
+            if (load !== latestLoadRef.current) return;
             setApprovals(response.approvals);
             setCommentsById((current) => {
                 const next = { ...current };
@@ -65,13 +75,21 @@ export default function AdminTaskApprovalsPage() {
                 return next;
             });
         } catch (loadError) {
+            if (load !== latestLoadRef.current) return;
             setError(loadError instanceof Error ? loadError.message : "Failed to load approvals");
         } finally {
-            setLoading(false);
+            if (load === latestLoadRef.current) {
+                setLoading(false);
+            }
         }
     }, [conversationId]);
 
+    // decide() awaits a network call, and the filter may change meanwhile.
+    // Reload through this ref so it uses the current filter, not the one
+    // captured when the decision started.
+    const loadApprovalsRef = useRef(loadApprovals);
     useEffect(() => {
+        loadApprovalsRef.current = loadApprovals;
         void loadApprovals();
     }, [loadApprovals]);
 
@@ -104,7 +122,7 @@ export default function AdminTaskApprovalsPage() {
                 reviewerComment: commentsById[item._id] || undefined,
                 parameters: parsedParameters,
             });
-            await loadApprovals();
+            await loadApprovalsRef.current();
         } catch (decisionError) {
             setError(decisionError instanceof Error ? decisionError.message : "Failed to update approval decision");
         } finally {
@@ -131,10 +149,19 @@ export default function AdminTaskApprovalsPage() {
                         <label className="flex w-full flex-col gap-1 text-sm">
                             Conversation ID (optional)
                             <Input
-                                value={conversationId}
-                                onChange={(event) => setConversationId(event.target.value)}
+                                value={conversationFilter.input}
+                                onChange={(event) => conversationFilter.setInput(event.target.value)}
                                 placeholder="Filter by conversation"
+                                aria-invalid={conversationFilter.incomplete || undefined}
                             />
+                            {conversationFilter.incomplete ? (
+                                <span
+                                    data-testid="admin-approvals-conversation-hint"
+                                    className="text-xs text-muted-foreground"
+                                >
+                                    {INCOMPLETE_CONVERSATION_ID_HINT}
+                                </span>
+                            ) : null}
                         </label>
                         <Button onClick={() => void loadApprovals()} disabled={loading}>
                             {loading ? "Loading..." : "Refresh"}

@@ -10,7 +10,6 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useActiveOrganization } from "@/lib/hooks/useActiveOrganization";
 import {
-    mutationErrorMessage,
     useMoveWorkBoardCard,
     useWorkBoardList,
     WORK_BOARD_PAGE_LIMIT,
@@ -24,6 +23,11 @@ import {
     DEEP_LINK_HIGHLIGHT_CLASS,
 } from "@/lib/deep-link-highlight";
 import { useDeepLinkScroll } from "@/hooks/useDeepLinkScroll";
+import {
+    INCOMPLETE_CONVERSATION_ID_HINT,
+    conversationFilterErrorMessage,
+    useConversationIdFilter,
+} from "@/hooks/useConversationIdFilter";
 
 const COLUMN_LABELS: Record<BoardStatus, string> = {
     todo: "Todo",
@@ -67,7 +71,11 @@ export function WorkBoardView() {
     const searchParams = useSearchParams();
     const highlightedTaskId = searchParams.get("task");
     const queryConversationId = searchParams.get("conversationId")?.trim() ?? "";
-    const [conversationId, setConversationId] = useState(queryConversationId);
+    const conversationFilter = useConversationIdFilter(queryConversationId);
+    const setConversationInput = conversationFilter.setInput;
+    // URL and deep-link ids are applied as given; only typing waits for a
+    // complete id.
+    const setConversationId = conversationFilter.applyNow;
     const [page, setPage] = useState(1);
     const [dueFilter, setDueFilter] = useState<"all" | "overdue" | "none">("all");
     const [priorityFilter, setPriorityFilter] = useState("");
@@ -76,7 +84,7 @@ export function WorkBoardView() {
     useEffect(() => {
         setConversationId(queryConversationId);
         setPage(1);
-    }, [queryConversationId]);
+    }, [queryConversationId, setConversationId]);
 
     useEffect(() => {
         if (!highlightedTaskId) {
@@ -107,9 +115,9 @@ export function WorkBoardView() {
         return () => {
             cancelled = true;
         };
-    }, [highlightedTaskId, queryConversationId]);
+    }, [highlightedTaskId, queryConversationId, setConversationId]);
 
-    const scopedConversationId = conversationId.trim() || undefined;
+    const scopedConversationId = conversationFilter.applied;
     const resolvingDeepLink = Boolean(highlightedTaskId && !deepLinkResolved);
     const waitingForScope = !organizationScopeReady && !scopedConversationId && !resolvingDeepLink;
     const hasScope = Boolean(organizationId || scopedConversationId || resolvingDeepLink);
@@ -131,7 +139,7 @@ export function WorkBoardView() {
     const columns = useMemo(() => groupByBoardStatus(items), [items]);
     const loading = resolvingDeepLink || listQuery.isLoading || listQuery.isFetching;
     const error = listQuery.error
-        ? mutationErrorMessage(listQuery.error, "Failed to load board")
+        ? conversationFilterErrorMessage(listQuery.error, scopedConversationId, "Failed to load board")
         : null;
     const highlightedOnPage = Boolean(
         highlightedTaskId && items.some((item) => item._id === highlightedTaskId)
@@ -199,13 +207,23 @@ export function WorkBoardView() {
                             <Input
                                 id="board-conversation"
                                 data-testid="work-board-conversation"
-                                value={conversationId}
+                                value={conversationFilter.input}
                                 onChange={(event) => {
-                                    setPage(1);
-                                    setConversationId(event.target.value);
+                                    if (setConversationInput(event.target.value)) setPage(1);
                                 }}
                                 placeholder={organizationId ? "Optional filter" : "Required for personal"}
+                                aria-invalid={conversationFilter.incomplete || undefined}
+                                aria-describedby={conversationFilter.incomplete ? "board-conversation-hint" : undefined}
                             />
+                            {conversationFilter.incomplete ? (
+                                <p
+                                    id="board-conversation-hint"
+                                    data-testid="work-board-conversation-hint"
+                                    className="text-xs text-muted-foreground"
+                                >
+                                    {INCOMPLETE_CONVERSATION_ID_HINT}
+                                </p>
+                            ) : null}
                         </div>
                         <div className="space-y-2">
                             <Label htmlFor="board-due">Due</Label>

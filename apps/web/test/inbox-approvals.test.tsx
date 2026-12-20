@@ -237,4 +237,26 @@ describe("InboxApprovalsView", () => {
         expect(screen.getByTestId("inbox-approvals-params")).toHaveValue("not-json");
         expect(decideTaskApproval).not.toHaveBeenCalled();
     });
+
+    it("sends no request for a partial conversation id, then filters once it is complete", async () => {
+        getTaskApprovals.mockResolvedValue({ approvals: [] });
+
+        renderWithQuery(<InboxApprovalsView />);
+        await waitFor(() => expect(getTaskApprovals).toHaveBeenCalledTimes(1));
+
+        const input = screen.getByTestId("inbox-approvals-conversation");
+        fireEvent.change(input, { target: { value: "507f1f77" } });
+        expect(screen.getByTestId("inbox-approvals-conversation-hint")).toBeInTheDocument();
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        expect(getTaskApprovals).toHaveBeenCalledTimes(1);
+
+        fireEvent.change(input, { target: { value: "507f1f77bcf86cd799439014" } });
+        await waitFor(() => {
+            expect(getTaskApprovals).toHaveBeenLastCalledWith({
+                conversationId: "507f1f77bcf86cd799439014",
+                organizationId: undefined,
+            });
+        });
+        expect(screen.queryByTestId("inbox-approvals-conversation-hint")).not.toBeInTheDocument();
+    });
 });

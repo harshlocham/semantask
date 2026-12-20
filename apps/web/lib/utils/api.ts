@@ -181,7 +181,12 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
     const payload = parseAuthPayload(rawText) as ApiErrorPayload | null;
 
     if (!response.ok) {
-        throw new Error(payload?.error || rawText || `Request failed with status ${response.status}`);
+        // ApiHttpError extends Error and keeps the same message; callers can
+        // also read the status (403 vs 404 vs 500).
+        throw new ApiHttpError(
+            response.status,
+            payload?.error || rawText || `Request failed with status ${response.status}`
+        );
     }
 
     if (response.status === 204 || !rawText) {
