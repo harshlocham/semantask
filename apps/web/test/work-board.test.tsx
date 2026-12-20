@@ -261,4 +261,41 @@ describe("WorkBoardView", () => {
         expect(screen.getByTestId("work-board-card")).toHaveAttribute("data-highlighted", "true");
         expect(listWorkBoard).toHaveBeenCalledWith(expect.objectContaining({ page: 2 }));
     });
+
+    it("sends no request for a partial conversation id, then filters once it is complete", async () => {
+        listOrganizations.mockResolvedValue([
+            {
+                id: "507f1f77bcf86cd799439015",
+                name: "Acme",
+                slug: "acme",
+                status: "active",
+                createdBy: "user-1",
+                createdAt: "2026-08-22T10:00:00.000Z",
+                updatedAt: "2026-08-22T10:00:00.000Z",
+                role: "owner",
+            },
+        ]);
+        window.localStorage.setItem("semantask.activeOrganizationId", "507f1f77bcf86cd799439015");
+        listWorkBoard.mockResolvedValue({
+            items: [],
+            pagination: { page: 1, limit: 20, total: 0, totalPages: 1 },
+        });
+
+        renderWithQuery(<WorkBoardView />);
+        await waitFor(() => expect(listWorkBoard).toHaveBeenCalledTimes(1));
+
+        const input = screen.getByTestId("work-board-conversation");
+        fireEvent.change(input, { target: { value: "507f1f77bcf8" } });
+        expect(screen.getByTestId("work-board-conversation-hint")).toBeInTheDocument();
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        expect(listWorkBoard).toHaveBeenCalledTimes(1);
+
+        fireEvent.change(input, { target: { value: "507f1f77bcf86cd799439014" } });
+        await waitFor(() => {
+            expect(listWorkBoard).toHaveBeenLastCalledWith(
+                expect.objectContaining({ conversationId: "507f1f77bcf86cd799439014" })
+            );
+        });
+        expect(screen.queryByTestId("work-board-conversation-hint")).not.toBeInTheDocument();
+    });
 });

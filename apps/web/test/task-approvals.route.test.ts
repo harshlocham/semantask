@@ -153,6 +153,51 @@ describe("GET /api/task-approvals", () => {
         expect(response.status).toBe(403);
         expect(getPendingApprovalTaskActionsForOrganization).not.toHaveBeenCalled();
     });
+
+    it.each(["507f", "not-an-id", "507f1f77bcf86cd79943901z"])(
+        "returns 400 for a malformed conversationId %p, before any lookup or access check",
+        async (conversationId) => {
+            (requireAuthUser as jest.Mock).mockResolvedValue({ user: managerUser, response: null });
+
+            const response = await GET(
+                new Request(`http://localhost/api/task-approvals?conversationId=${conversationId}`) as never
+            );
+            expect(response.status).toBe(400);
+            expect(await response.json()).toEqual({ error: "Invalid conversationId" });
+            expect(Conversation.findById).not.toHaveBeenCalled();
+            expect(assertCanDecideTaskExecutionApproval).not.toHaveBeenCalled();
+            expect(getPendingApprovalTaskActions).not.toHaveBeenCalled();
+        }
+    );
+
+    it("treats an empty conversationId as absent", async () => {
+        (requireAuthUser as jest.Mock).mockResolvedValue({ user: adminUser, response: null });
+        (getPendingApprovalTaskActions as jest.Mock).mockResolvedValue([pendingAction()]);
+
+        const response = await GET(
+            new Request("http://localhost/api/task-approvals?conversationId=") as never
+        );
+        expect(response.status).toBe(200);
+        expect(getPendingApprovalTaskActions).toHaveBeenCalledWith();
+        expect(Conversation.findById).not.toHaveBeenCalled();
+    });
+
+    it("still checks access for a well-formed conversationId", async () => {
+        (requireAuthUser as jest.Mock).mockResolvedValue({ user: managerUser, response: null });
+        (Conversation.findById as jest.Mock).mockReturnValue({
+            select: () => ({ lean: async () => ({ organizationId: null }) }),
+        });
+        (assertCanDecideTaskExecutionApproval as jest.Mock).mockRejectedValueOnce(
+            new AuthorizationError("FORBIDDEN", "Forbidden")
+        );
+
+        const response = await GET(
+            new Request("http://localhost/api/task-approvals?conversationId=507f1f77bcf86cd799439014") as never
+        );
+        expect(response.status).toBe(403);
+        expect(assertCanDecideTaskExecutionApproval).toHaveBeenCalledTimes(1);
+        expect(getPendingApprovalTaskActions).not.toHaveBeenCalled();
+    });
 });
 
 describe("POST /api/task-approvals", () => {

@@ -48,6 +48,11 @@ import {
     inboxSuggestionElementId,
 } from "@/lib/deep-link-highlight";
 import { useDeepLinkScroll } from "@/hooks/useDeepLinkScroll";
+import {
+    INCOMPLETE_CONVERSATION_ID_HINT,
+    conversationFilterErrorMessage,
+    useConversationIdFilter,
+} from "@/hooks/useConversationIdFilter";
 
 const STATUS_OPTIONS: Array<{ value: "" | WorkSuggestionStatus; label: string }> = [
     { value: "proposed", label: "Needs review" },
@@ -112,7 +117,8 @@ export function WorkInboxView() {
     const searchParams = useSearchParams();
     const highlightedSuggestionId = searchParams.get("suggestion");
     const queryConversationId = searchParams.get("conversationId")?.trim() ?? "";
-    const [conversationId, setConversationId] = useState(queryConversationId);
+    const conversationFilter = useConversationIdFilter(queryConversationId);
+    const setConversationId = conversationFilter.setInput;
     const [status, setStatus] = useState<"" | WorkSuggestionStatus>("proposed");
     const [page, setPage] = useState(1);
     const [deepLinkResolved, setDeepLinkResolved] = useState(!highlightedSuggestionId);
@@ -132,7 +138,7 @@ export function WorkInboxView() {
             setConversationId(queryConversationId);
             setPage(1);
         }
-    }, [queryConversationId]);
+    }, [queryConversationId, setConversationId]);
 
     useEffect(() => {
         if (!highlightedSuggestionId) {
@@ -168,9 +174,9 @@ export function WorkInboxView() {
         return () => {
             cancelled = true;
         };
-    }, [highlightedSuggestionId, queryConversationId]);
+    }, [highlightedSuggestionId, queryConversationId, setConversationId]);
 
-    const scopedConversationId = conversationId.trim() || undefined;
+    const scopedConversationId = conversationFilter.applied;
     const resolvingDeepLink = Boolean(highlightedSuggestionId && !deepLinkResolved);
     const listOrganizationId = highlightedSuggestionId
         ? (deepLinkOrganizationId ?? undefined)
@@ -207,7 +213,7 @@ export function WorkInboxView() {
     );
     const filtersVisible = filtersOpen
         || !organizationId
-        || Boolean(conversationId.trim())
+        || Boolean(conversationFilter.input.trim())
         || !QUEUE_TABS.some((tab) => tab.value === status);
 
     const acceptMutation = useAcceptWorkSuggestion(listQuery.listParams);
@@ -233,7 +239,7 @@ export function WorkInboxView() {
     const totalPages = pagination?.totalPages ?? 1;
     const loading = resolvingDeepLink || listQuery.isLoading || listQuery.isFetching;
     const error = listQuery.error
-        ? mutationErrorMessage(listQuery.error, "Failed to load inbox")
+        ? conversationFilterErrorMessage(listQuery.error, scopedConversationId, "Failed to load inbox")
         : null;
     const highlightedOnPage = Boolean(
         highlightedSuggestionId && items.some((item) => item._id === highlightedSuggestionId)
@@ -438,13 +444,23 @@ export function WorkInboxView() {
                         id="inbox-conversation"
                         data-testid="work-inbox-conversation"
                         className="h-8 rounded-lg text-[13px]"
-                        value={conversationId}
+                        value={conversationFilter.input}
                         onChange={(event) => {
-                            setPage(1);
-                            setConversationId(event.target.value);
+                            if (setConversationId(event.target.value)) setPage(1);
                         }}
                         placeholder={organizationId ? "Optional conversation id" : "Required for personal"}
+                        aria-invalid={conversationFilter.incomplete || undefined}
+                        aria-describedby={conversationFilter.incomplete ? "inbox-conversation-hint" : undefined}
                     />
+                    {conversationFilter.incomplete ? (
+                        <p
+                            id="inbox-conversation-hint"
+                            data-testid="work-inbox-conversation-hint"
+                            className="text-xs text-muted-foreground"
+                        >
+                            {INCOMPLETE_CONVERSATION_ID_HINT}
+                        </p>
+                    ) : null}
                 </div>
             </div>
 

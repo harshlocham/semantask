@@ -6,6 +6,10 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { decideTaskApproval, getTaskApprovals, type TaskApprovalRecord } from "@/lib/utils/api";
+import {
+    INCOMPLETE_CONVERSATION_ID_HINT,
+    useConversationIdFilter,
+} from "@/hooks/useConversationIdFilter";
 
 function formatTimestamp(iso: string) {
     const value = new Date(iso);
@@ -31,7 +35,8 @@ function getPolicySummary(item: TaskApprovalRecord) {
 
 export default function AdminTaskApprovalsPage() {
     const [approvals, setApprovals] = useState<TaskApprovalRecord[]>([]);
-    const [conversationId, setConversationId] = useState("");
+    const conversationFilter = useConversationIdFilter();
+    const conversationId = conversationFilter.applied;
     const [loading, setLoading] = useState(false);
     const [actingId, setActingId] = useState<string | null>(null);
     const [error, setError] = useState<string | null>(null);
@@ -43,7 +48,7 @@ export default function AdminTaskApprovalsPage() {
         setError(null);
         try {
             const response = await getTaskApprovals({
-                conversationId: conversationId.trim() || undefined,
+                conversationId,
             });
             setApprovals(response.approvals);
             setCommentsById((current) => {
@@ -131,10 +136,19 @@ export default function AdminTaskApprovalsPage() {
                         <label className="flex w-full flex-col gap-1 text-sm">
                             Conversation ID (optional)
                             <Input
-                                value={conversationId}
-                                onChange={(event) => setConversationId(event.target.value)}
+                                value={conversationFilter.input}
+                                onChange={(event) => conversationFilter.setInput(event.target.value)}
                                 placeholder="Filter by conversation"
+                                aria-invalid={conversationFilter.incomplete || undefined}
                             />
+                            {conversationFilter.incomplete ? (
+                                <span
+                                    data-testid="admin-approvals-conversation-hint"
+                                    className="text-xs text-muted-foreground"
+                                >
+                                    {INCOMPLETE_CONVERSATION_ID_HINT}
+                                </span>
+                            ) : null}
                         </label>
                         <Button onClick={() => void loadApprovals()} disabled={loading}>
                             {loading ? "Loading..." : "Refresh"}

@@ -546,4 +546,95 @@ describe("WorkInboxView", () => {
         expect(await screen.findByTestId("work-inbox-error")).toHaveTextContent("Forbidden");
         expect(screen.getByTestId("work-inbox-retry")).toBeInTheDocument();
     });
+
+    describe("conversation filter", () => {
+        const ORG_ID = "507f1f77bcf86cd799439015";
+        const CONVERSATION_ID = "507f1f77bcf86cd799439014";
+        const emptyPage = {
+            items: [],
+            pagination: { page: 1, limit: 20, total: 0, totalPages: 1 },
+        };
+
+        function typeConversation(value: string) {
+            fireEvent.change(screen.getByTestId("work-inbox-conversation"), {
+                target: { value },
+            });
+        }
+
+        it("sends no request for a partial id and shows a hint", async () => {
+            window.localStorage.setItem("semantask.activeOrganizationId", ORG_ID);
+            listWorkSuggestions.mockResolvedValue(emptyPage);
+
+            renderWithQuery(<WorkInboxView />);
+            await waitFor(() => expect(listWorkSuggestions).toHaveBeenCalledTimes(1));
+
+            for (let length = 1; length < CONVERSATION_ID.length; length += 1) {
+                typeConversation(CONVERSATION_ID.slice(0, length));
+            }
+
+            expect(screen.getByTestId("work-inbox-conversation-hint")).toHaveTextContent(
+                "Enter the full 24-character conversation id to filter."
+            );
+            expect(screen.getByTestId("work-inbox-conversation")).toHaveAttribute("aria-invalid", "true");
+            await new Promise((resolve) => setTimeout(resolve, 20));
+            expect(listWorkSuggestions).toHaveBeenCalledTimes(1);
+            for (const [args] of listWorkSuggestions.mock.calls as Array<[{ conversationId?: string }]>) {
+                expect(args.conversationId).toBeUndefined();
+            }
+        });
+
+        it("filters once the id is complete, and keeps that filter while it is edited", async () => {
+            window.localStorage.setItem("semantask.activeOrganizationId", ORG_ID);
+            listWorkSuggestions.mockResolvedValue(emptyPage);
+
+            renderWithQuery(<WorkInboxView />);
+            await waitFor(() => expect(listWorkSuggestions).toHaveBeenCalledTimes(1));
+
+            typeConversation(CONVERSATION_ID);
+            await waitFor(() => {
+                expect(listWorkSuggestions).toHaveBeenLastCalledWith({
+                    organizationId: ORG_ID,
+                    conversationId: CONVERSATION_ID,
+                    status: "proposed",
+                    page: 1,
+                    limit: 20,
+                });
+            });
+            expect(screen.queryByTestId("work-inbox-conversation-hint")).not.toBeInTheDocument();
+            const callsWithFilter = listWorkSuggestions.mock.calls.length;
+
+            typeConversation(CONVERSATION_ID.slice(0, -1));
+            expect(screen.getByTestId("work-inbox-conversation-hint")).toBeInTheDocument();
+            await new Promise((resolve) => setTimeout(resolve, 20));
+            expect(listWorkSuggestions).toHaveBeenCalledTimes(callsWithFilter);
+
+            typeConversation("");
+            expect(screen.queryByTestId("work-inbox-conversation-hint")).not.toBeInTheDocument();
+        });
+
+        it("does not load personal work for a partial id", async () => {
+            renderWithQuery(<WorkInboxView />);
+            expect(await screen.findByTestId("work-inbox-onboarding")).toBeInTheDocument();
+
+            typeConversation("507f1f77");
+
+            expect(screen.getByTestId("work-inbox-conversation-hint")).toBeInTheDocument();
+            expect(screen.getByTestId("work-inbox-onboarding")).toBeInTheDocument();
+            await new Promise((resolve) => setTimeout(resolve, 20));
+            expect(listWorkSuggestions).not.toHaveBeenCalled();
+        });
+
+        it("explains a refused conversation instead of showing a bare Forbidden", async () => {
+            listWorkSuggestions.mockRejectedValue(new ApiHttpError(403, "Forbidden"));
+
+            renderWithQuery(<WorkInboxView />);
+            expect(await screen.findByTestId("work-inbox-onboarding")).toBeInTheDocument();
+            typeConversation(CONVERSATION_ID);
+
+            expect(await screen.findByTestId("work-inbox-error")).toHaveTextContent(
+                "You don't have access to that conversation, or it doesn't exist."
+            );
+            expect(listWorkSuggestions).toHaveBeenCalledTimes(1);
+        });
+    });
 });

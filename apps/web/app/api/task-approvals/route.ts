@@ -21,8 +21,10 @@ import {
 import { Conversation } from "@/models/Conversation";
 import TaskModel from "@/models/Task";
 
+const OBJECT_ID_PATTERN = /^[a-f0-9]{24}$/i;
+
 const decisionSchema = z.object({
-    taskActionId: z.string().regex(/^[a-f0-9]{24}$/i, "taskActionId must be an ObjectId"),
+    taskActionId: z.string().regex(OBJECT_ID_PATTERN, "taskActionId must be an ObjectId"),
     decision: z.enum(["approve", "reject"]),
     reason: z.string().max(2000).optional(),
     reviewerComment: z.string().max(2000).optional(),
@@ -94,9 +96,15 @@ export async function GET(req: NextRequest) {
     if (guard.response) return guard.response;
 
     const { searchParams } = new URL(req.url);
-    const conversationId = searchParams.get("conversationId") ?? undefined;
+    const conversationId = searchParams.get("conversationId")?.trim() || undefined;
     const organizationId = searchParams.get("organizationId") ?? undefined;
     const isPlatformAdmin = guard.user.role === "admin";
+
+    // A malformed id made Conversation.findById throw a CastError, which
+    // surfaced as a 500. Reject it before any lookup or access check.
+    if (conversationId !== undefined && !OBJECT_ID_PATTERN.test(conversationId)) {
+        return NextResponse.json({ error: "Invalid conversationId" }, { status: 400 });
+    }
 
     try {
         if (isPlatformAdmin && !conversationId && !organizationId) {

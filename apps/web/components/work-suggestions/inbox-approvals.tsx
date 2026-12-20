@@ -24,6 +24,10 @@ import {
 } from "@/lib/queries/use-task-approvals";
 import { conversationMessageHref, taskHref } from "@/lib/work-links";
 import { cn } from "@/lib/utils/utils";
+import {
+    INCOMPLETE_CONVERSATION_ID_HINT,
+    useConversationIdFilter,
+} from "@/hooks/useConversationIdFilter";
 
 function formatTimestamp(iso: string) {
     const value = new Date(iso);
@@ -135,7 +139,7 @@ function getPolicySummary(item: TaskApprovalRecord) {
 
 export function InboxApprovalsView() {
     const { organizationId, canManageMembers, organizationScopeReady } = useActiveOrganization();
-    const [conversationId, setConversationId] = useState("");
+    const conversationFilter = useConversationIdFilter();
     const [filtersOpen, setFiltersOpen] = useState(false);
     const [actingId, setActingId] = useState<string | null>(null);
     const [actionError, setActionError] = useState<string | null>(null);
@@ -144,11 +148,11 @@ export function InboxApprovalsView() {
     const editedCommentIdsRef = useRef<Record<string, true>>({});
     const editedParamIdsRef = useRef<Record<string, true>>({});
 
-    const scopedConversation = conversationId.trim() || undefined;
+    const scopedConversation = conversationFilter.applied;
     const waitingForScope = !organizationScopeReady && !scopedConversation;
     const hasOrgScope = Boolean(canManageMembers && organizationId);
     const hasScope = Boolean(scopedConversation || hasOrgScope);
-    const filtersVisible = filtersOpen || !organizationId || Boolean(scopedConversation);
+    const filtersVisible = filtersOpen || !organizationId || Boolean(conversationFilter.input.trim());
 
     const listQuery = useTaskApprovalsList({
         organizationId: hasOrgScope ? organizationId : null,
@@ -285,10 +289,21 @@ export function InboxApprovalsView() {
                     id="inbox-approvals-conversation"
                     data-testid="inbox-approvals-conversation"
                     className="h-8 rounded-lg text-[13px]"
-                    value={conversationId}
-                    onChange={(event) => setConversationId(event.target.value)}
+                    value={conversationFilter.input}
+                    onChange={(event) => conversationFilter.setInput(event.target.value)}
                     placeholder={organizationId ? "Optional conversation id" : "Required for personal"}
+                    aria-invalid={conversationFilter.incomplete || undefined}
+                    aria-describedby={conversationFilter.incomplete ? "inbox-approvals-conversation-hint" : undefined}
                 />
+                {conversationFilter.incomplete ? (
+                    <p
+                        id="inbox-approvals-conversation-hint"
+                        data-testid="inbox-approvals-conversation-hint"
+                        className="text-xs text-muted-foreground"
+                    >
+                        {INCOMPLETE_CONVERSATION_ID_HINT}
+                    </p>
+                ) : null}
             </div>
 
             {loading ? (
