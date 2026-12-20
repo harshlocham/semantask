@@ -510,10 +510,13 @@ export default function TaskPanel({
         };
     }, [loadTasks]);
 
+    const creatingTask = useRef(false);
+
     const createTask = async () => {
         const title = newTaskTitle.trim();
-        if (title.length < 3) return;
+        if (creatingTask.current || title.length < 3) return;
 
+        creatingTask.current = true;
         setCreating(true);
         try {
             const response = await authenticatedFetch("/api/tasks", {
@@ -536,6 +539,7 @@ export default function TaskPanel({
         } catch (error) {
             console.error("Failed to create task", error);
         } finally {
+            creatingTask.current = false;
             setCreating(false);
         }
     };
@@ -651,6 +655,16 @@ export default function TaskPanel({
                         placeholder="Create a task"
                         aria-label="Task title"
                         onChange={(event) => setNewTaskTitle(event.target.value)}
+                        onKeyDown={(event) => {
+                            if (
+                                event.key !== "Enter" || event.defaultPrevented || event.repeat ||
+                                event.nativeEvent.isComposing || event.shiftKey || event.altKey ||
+                                event.ctrlKey || event.metaKey
+                            ) return;
+
+                            event.preventDefault();
+                            void createTask();
+                        }}
                     />
                     <Button
                         size="sm"
