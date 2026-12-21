@@ -30,7 +30,9 @@ export default function RegisterScreen({ navigation }: RegisterScreenProps) {
     const [message, setMessage] = useState("");
     const [errorMessage, setErrorMessage] = useState("");
 
-    const canSubmit = name.trim().length > 0 && email.trim().length > 0 && checkPasswordPolicy(password) === null;
+    // Enable once every field has something in it; handleSendOtp then names any
+    // password-policy violation instead of leaving the button silently disabled.
+    const canSubmit = name.trim().length > 0 && email.trim().length > 0 && password.length > 0;
 
     const handleSendOtp = async () => {
         if (submitting) {
