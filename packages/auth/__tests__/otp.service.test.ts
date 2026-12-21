@@ -27,6 +27,7 @@ vi.mock("../services/register.service", () => ({
     registerService: registerServiceMock,
 }));
 
+import { PasswordPolicyError } from "../password/policy";
 import {
     OTP_MAX_ATTEMPTS,
     OtpAttemptsExceededError,
@@ -234,6 +235,20 @@ describe("otp.service", () => {
                 password: "secret123",
             })
         ).rejects.toBeInstanceOf(OtpAttemptsExceededError);
+        expect(registerServiceMock).not.toHaveBeenCalled();
+    });
+
+    it("refuses a weak password without spending the code", async () => {
+        await expect(
+            verifyOtpAndRegisterService({
+                email: "test@example.com",
+                otp: "123456",
+                username: "Test User",
+                password: "short",
+            })
+        ).rejects.toBeInstanceOf(PasswordPolicyError);
+        expect(otpModel.findOneAndUpdate).not.toHaveBeenCalled();
+        expect(otpModel.deleteMany).not.toHaveBeenCalled();
         expect(registerServiceMock).not.toHaveBeenCalled();
     });
 });

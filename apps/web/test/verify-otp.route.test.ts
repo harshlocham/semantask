@@ -129,4 +129,23 @@ describe("POST /api/auth/verify-otp", () => {
             error: "Invalid or expired OTP",
         });
     });
+
+    it.each([
+        ["too short", "short12", "Password must be at least 8 characters"],
+        ["over bcrypt's 72 bytes", "a".repeat(73), "Password is too long (at most 72 bytes)"],
+        ["whitespace only", " ".repeat(10), "Password is required"],
+    ])("refuses a password that is %s before checking the code", async (_label, password, error) => {
+        const res = await POST(makeRequest({ ...body, password }));
+
+        expect(res.status).toBe(400);
+        await expect(res.json()).resolves.toEqual({ success: false, error });
+        expect(verifyOtpAndRegisterService).not.toHaveBeenCalled();
+        expect(logAuthEventBestEffort).toHaveBeenCalledWith(
+            expect.objectContaining({
+                eventType: "register_failed",
+                email: "new-user@example.com",
+                reason: "weak_password",
+            })
+        );
+    });
 });

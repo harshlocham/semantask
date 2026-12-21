@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { Types } from "mongoose";
 import { changePasswordService } from "../../../services/change-password.service.js";
 import { comparePassword } from "../../../password/compare.js";
+import { PasswordPolicyError } from "../../../password/policy.js";
 import { SessionModel } from "../../../repositories/sessionModel.js";
 import { User } from "../../../../db/models/User.js";
 import { useTestDb } from "../../helpers/db.js";
@@ -127,6 +128,24 @@ describe("services/change-password.service (db integration)", () => {
                     newPassword: NEW_PASSWORD,
                 })
             ).rejects.toThrow("Current password is incorrect");
+
+            const after = await readUser(userId);
+            expect(after?.password).toBe(before?.password);
+            expect(after?.tokenVersion).toBe(1);
+            expect(await countSessions(userId)).toBe(1);
+        });
+
+        it("refuses a new password that breaks the policy and makes no changes", async () => {
+            const user = await createUser({ plainPassword: OLD_PASSWORD, tokenVersion: 1 });
+            const userId = user._id.toString();
+            await createSessionDoc({ userId });
+            const before = await readUser(userId);
+
+            for (const newPassword of ["short12", "a".repeat(73)]) {
+                await expect(
+                    changePasswordService({ userId, oldPassword: OLD_PASSWORD, newPassword })
+                ).rejects.toBeInstanceOf(PasswordPolicyError);
+            }
 
             const after = await readUser(userId);
             expect(after?.password).toBe(before?.password);

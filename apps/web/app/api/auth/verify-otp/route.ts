@@ -6,6 +6,7 @@ import {
     OtpAttemptsExceededError,
     verifyOtpAndRegisterService,
 } from "@semantask/auth";
+import { checkPasswordPolicy, passwordPolicyMessage } from "@semantask/types";
 
 function safeIpAddress(req: NextRequest): string {
     const xForwardedFor = req.headers.get("x-forwarded-for") || "";
@@ -49,6 +50,25 @@ export async function POST(req: NextRequest) {
         }
 
         await connectToDatabase();
+
+        // Refuse a weak password before touching the code, so the user can fix
+        // it and retry with the same OTP.
+        const policyViolation = checkPasswordPolicy(password);
+        if (policyViolation) {
+            await logAuthEventBestEffort({
+                eventType: "register_failed",
+                outcome: "failure",
+                email,
+                ipAddress,
+                userAgent,
+                reason: "weak_password",
+            });
+            return NextResponse.json(
+                { success: false, error: passwordPolicyMessage(policyViolation) },
+                { status: 400 }
+            );
+        }
+
         await verifyOtpAndRegisterService({
             email,
             otp,

@@ -3,6 +3,7 @@ import Otp from "@/models/OTP";
 import { User } from "@/models/User";
 import { comparePassword } from "../password/compare";
 import { hashPassword } from "../password/hash";
+import { assertPasswordPolicy } from "../password/policy";
 import { registerService } from "./register.service";
 
 const OTP_COOLDOWN_MS = 60 * 1000;
@@ -122,6 +123,8 @@ export async function verifyOtpAndRegisterService({
     username,
     password,
 }: VerifyOtpAndRegisterInput) {
+    // Check the password before the code: a refused password must not spend it.
+    assertPasswordPolicy(password);
     await verifyEmailOtpService({ email, otp });
 
     const normalizedEmail = normalizeEmail(email);

@@ -2,6 +2,7 @@ import mongoose from "mongoose";
 import { User } from "@/models/User";
 import { comparePassword } from "../password/compare";
 import { hashPassword } from "../password/hash";
+import { assertPasswordPolicy } from "../password/policy";
 import { invalidateAllUserTokens, type TokenInvalidationResult } from "../tokens/invalidate";
 
 export interface ChangePasswordInput {
@@ -35,6 +36,7 @@ export async function changePasswordService(
     input: ChangePasswordInput
 ): Promise<ChangePasswordOutput> {
     const { userId, oldPassword, newPassword } = input;
+    assertPasswordPolicy(newPassword);
 
     // Fetch user with current state
     const user = await User.findById(userId).select("_id password tokenVersion");

@@ -20,6 +20,7 @@ import { toast } from "sonner";
 import { resetAuthBootstrap } from "@/lib/auth/authBootstrap";
 import { useUser } from "@/context/UserContext";
 import { APP_HOME } from "@/lib/routes";
+import { checkPasswordPolicy, passwordPolicyMessage, PASSWORD_MIN_LENGTH } from "@semantask/types";
 
 export default function RegisterPage() {
     const [step, setStep] = useState<"register" | "verify">("register");
@@ -80,8 +81,9 @@ export default function RegisterPage() {
             return;
         }
 
-        if (password.trim().length < 6) {
-            toast.error("Password must be at least 6 characters");
+        const passwordViolation = checkPasswordPolicy(password);
+        if (passwordViolation) {
+            toast.error(passwordPolicyMessage(passwordViolation));
             return;
         }
 
@@ -229,7 +231,7 @@ export default function RegisterPage() {
                                         <Input
                                             id="register-password"
                                             type="password"
-                                            placeholder="At least 6 characters"
+                                            placeholder={`At least ${PASSWORD_MIN_LENGTH} characters`}
                                             value={password}
                                             onChange={(e) => setPassword(e.target.value)}
                                             className="h-11"

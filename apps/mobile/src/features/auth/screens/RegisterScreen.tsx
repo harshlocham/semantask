@@ -13,6 +13,7 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
+import { checkPasswordPolicy, passwordPolicyMessage, PASSWORD_MIN_LENGTH } from "@semantask/types";
 import api from "@/features/auth/api/client";
 import type { AuthStackParamList } from "@/app/navigation/types";
 
@@ -29,7 +30,7 @@ export default function RegisterScreen({ navigation }: RegisterScreenProps) {
     const [message, setMessage] = useState("");
     const [errorMessage, setErrorMessage] = useState("");
 
-    const canSubmit = name.trim().length > 0 && email.trim().length > 0 && password.trim().length >= 6;
+    const canSubmit = name.trim().length > 0 && email.trim().length > 0 && checkPasswordPolicy(password) === null;
 
     const handleSendOtp = async () => {
         if (submitting) {
@@ -46,8 +47,9 @@ export default function RegisterScreen({ navigation }: RegisterScreenProps) {
             return;
         }
 
-        if (trimmedPassword.length < 6) {
-            setErrorMessage("Password must be at least 6 characters.");
+        const passwordViolation = checkPasswordPolicy(password);
+        if (passwordViolation) {
+            setErrorMessage(`${passwordPolicyMessage(passwordViolation)}.`);
             setMessage("");
             return;
         }
@@ -150,7 +152,7 @@ export default function RegisterScreen({ navigation }: RegisterScreenProps) {
                                     <Text className={`${isCompact ? "text-lg" : "text-xl"} font-semibold text-slate-100`}>Password</Text>
                                     <TextInput
                                         className={`${isCompact ? "h-12 text-base" : "h-14 text-lg"} rounded-2xl border border-[#17355f] bg-[#020c1c] px-4 text-slate-100`}
-                                        placeholder="At least 6 characters"
+                                        placeholder={`At least ${PASSWORD_MIN_LENGTH} characters`}
                                         placeholderTextColor="#6b7f98"
                                         value={password}
                                         onChangeText={setPassword}

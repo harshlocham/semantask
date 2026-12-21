@@ -2,6 +2,7 @@ export { authConfig, getAuthConfig } from "./config";
 
 export { hashPassword } from "./password/hash";
 export { comparePassword } from "./password/compare";
+export { assertPasswordPolicy, PasswordPolicyError } from "./password/policy";
 
 export { generateAccessToken, generateRefreshToken } from "./tokens/generate";
 export { verifyAccessToken, verifyRefreshToken } from "./tokens/verify";

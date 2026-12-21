@@ -1,5 +1,6 @@
 import { User } from "@/models/User";
 import { hashPassword } from "../password/hash";
+import { assertPasswordPolicy } from "../password/policy";
 
 function normalizeEmail(email: string): string {
     return email.trim().toLowerCase();
@@ -14,6 +15,7 @@ export const registerService = async ({
     email: string;
     password: string;
 }) => {
+    assertPasswordPolicy(password);
     const normalizedEmail = normalizeEmail(email);
     const existing = await User.findOne({ email: normalizedEmail });
     if (existing) {
