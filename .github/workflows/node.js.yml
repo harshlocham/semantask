@@ -321,34 +321,41 @@ jobs:
           done
           exit 1
 
+      # Accounts are only created over HTTP after email OTP verification, so
+      # the CI user is seeded straight into Mongo and then signs in.
+      - name: Seed socket CI user
+        env:
+          SOCKET_CI_EMAIL: ci-socket@example.com
+          SOCKET_CI_PASSWORD: Password@123
+        run: pnpm exec tsx .github/scripts/seed-socket-ci-user.ts "$SOCKET_CI_EMAIL" "$SOCKET_CI_PASSWORD"
+
       - name: WebSocket authenticated connection test
         working-directory: apps/web
+        env:
+          SOCKET_CI_EMAIL: ci-socket@example.com
+          SOCKET_CI_PASSWORD: Password@123
         run: |
           node <<'NODE'
           const { io } = require("socket.io-client");
-          const email = `ci-${Date.now()}@example.com`;
-          const password = "Password@123";
+          const email = process.env.SOCKET_CI_EMAIL;
+          const password = process.env.SOCKET_CI_PASSWORD;
 
           async function createAccessCookie() {
-            const registerResponse = await fetch("http://127.0.0.1:3000/api/auth/register", {
+            const loginResponse = await fetch("http://127.0.0.1:3000/api/auth/login", {
               method: "POST",
               headers: { "content-type": "application/json" },
-              body: JSON.stringify({
-                username: "ci-user",
-                email,
-                password,
-              }),
+              body: JSON.stringify({ email, password }),
             });
 
-            if (!registerResponse.ok) {
-              const errorText = await registerResponse.text();
-              throw new Error(`Register failed: ${registerResponse.status} ${errorText}`);
+            if (!loginResponse.ok) {
+              const errorText = await loginResponse.text();
+              throw new Error(`Login failed: ${loginResponse.status} ${errorText}`);
             }
 
-            const setCookies = registerResponse.headers.getSetCookie?.() || [];
+            const setCookies = loginResponse.headers.getSetCookie?.() || [];
             const accessCookie = setCookies.find((cookie) => cookie.startsWith("accessToken="));
             if (!accessCookie) {
-              throw new Error("Missing accessToken cookie from register response");
+              throw new Error("Missing accessToken cookie from login response");
             }
 
             return accessCookie.split(";")[0];
