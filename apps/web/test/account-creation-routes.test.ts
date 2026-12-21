@@ -34,6 +34,6 @@ describe("account creation routes", () => {
             path.join(apiRoot, "auth", "verify-otp", "route.ts"),
             "utf8"
         );
-        expect(verifyOtp).toMatch(/verifyOtpAndRegisterService/);
+        expect(verifyOtp).toMatch(/await\s+verifyOtpAndRegisterService\s*\(/);
     });
 });
