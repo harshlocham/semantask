@@ -54,7 +54,7 @@
 
 | Entry Point | Purpose | Auth Mechanism | Trust Source |
 |-------------|---------|-----------------|--------------|
-| **POST /auth/register** | Create user account | Email + password | None (open) |
+| **POST /auth/sendOtp → POST /auth/verify-otp** | Create user account | Email OTP, then email + password | Proof of email ownership (OTP). The unverified `POST /auth/register` route was removed (#222). |
 | **POST /auth/login** | Credential auth | Email + password → DB lookup | DB verified password hash |
 | **POST /auth/refresh** | Token renewal | Refresh token + session hash | DB session state |
 | **POST /auth/logout** | Session invalidation | Refresh token + session | DB session state |
