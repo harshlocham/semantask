@@ -84,9 +84,14 @@ export async function verifyEmailOtpService({ email, otp }: VerifyEmailOtpInput)
         { $inc: { attempts: 1 } },
         { new: true }
     );
+    // Refusals below delete only the code they evaluated, never by email alone:
+    // a concurrent resend may already have stored a fresh code for this email.
     if (!record) {
-        // No code, or one that has used up its attempts: drop it either way.
-        const { deletedCount } = await Otp.deleteMany({ email: normalizedEmail });
+        // No claimable code. Drop one that has used up its attempts.
+        const { deletedCount } = await Otp.deleteMany({
+            email: normalizedEmail,
+            attempts: { $gte: OTP_MAX_ATTEMPTS },
+        });
         if (deletedCount > 0) {
             throw new OtpAttemptsExceededError();
         }
@@ -94,19 +99,20 @@ export async function verifyEmailOtpService({ email, otp }: VerifyEmailOtpInput)
     }
 
     if (record.createdAt.getTime() < Date.now() - OTP_EXPIRY_MS) {
-        await Otp.deleteMany({ email: normalizedEmail });
+        await Otp.deleteOne({ _id: record._id });
         throw new Error("Invalid or expired OTP");
     }
 
     const valid = await comparePassword(otp.trim(), record.otp);
     if (!valid) {
         if ((record.attempts ?? 0) >= OTP_MAX_ATTEMPTS) {
-            await Otp.deleteMany({ email: normalizedEmail });
+            await Otp.deleteOne({ _id: record._id });
             throw new OtpAttemptsExceededError();
         }
         throw new Error("Invalid or expired OTP");
     }
 
+    // Verified: every outstanding code for this email is spent.
     await Otp.deleteMany({ email: normalizedEmail });
 }
 

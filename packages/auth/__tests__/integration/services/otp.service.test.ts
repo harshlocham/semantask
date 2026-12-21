@@ -32,6 +32,18 @@ async function issueCode(fields: Record<string, unknown> = {}) {
     });
 }
 
+const FRESH = "654321";
+
+// What sendEmailOtpService does on a resend: drop every code, store a new one.
+async function resendCode() {
+    await Otp.deleteMany({ email: EMAIL });
+    await Otp.collection.insertOne({
+        email: EMAIL,
+        otp: await hashPassword(FRESH),
+        createdAt: new Date(),
+    });
+}
+
 async function guess(otp: string) {
     return verifyEmailOtpService({ email: EMAIL, otp }).then(
         () => "ok" as const,
@@ -114,5 +126,48 @@ describe("services/otp.service (db integration)", () => {
             })
         ).rejects.toBeInstanceOf(OtpAttemptsExceededError);
         expect(await User.countDocuments({ email: EMAIL })).toBe(0);
+    });
+
+    it("keeps a resent code when the last wrong guess for the old one lands during the resend", async () => {
+        await issueCode({ attempts: OTP_MAX_ATTEMPTS - 1 });
+        // The resend completes while the final guess is still being compared.
+        vi.mocked(comparePassword).mockImplementationOnce(async () => {
+            await resendCode();
+            return false;
+        });
+
+        await expect(verifyEmailOtpService({ email: EMAIL, otp: WRONG })).rejects.toBeInstanceOf(
+            OtpAttemptsExceededError
+        );
+
+        expect(await Otp.countDocuments({ email: EMAIL })).toBe(1);
+        await expect(verifyEmailOtpService({ email: EMAIL, otp: FRESH })).resolves.toBeUndefined();
+    });
+
+    it("keeps a resent code when a guess at a used-up code lands during the resend", async () => {
+        await issueCode({ attempts: OTP_MAX_ATTEMPTS });
+        // The claim finds nothing (the old code is used up); the resend lands
+        // before the cleanup runs.
+        const realClaim = Otp.findOneAndUpdate.bind(Otp);
+        const claim = vi.spyOn(Otp, "findOneAndUpdate").mockImplementationOnce(((
+            ...args: Parameters<typeof Otp.findOneAndUpdate>
+        ) =>
+            realClaim(...args)
+                .exec()
+                .then(async (record) => {
+                    await resendCode();
+                    return record;
+                })) as unknown as typeof Otp.findOneAndUpdate);
+
+        try {
+            await expect(verifyEmailOtpService({ email: EMAIL, otp: CODE })).rejects.toThrow(
+                "Invalid or expired OTP"
+            );
+        } finally {
+            claim.mockRestore();
+        }
+
+        expect(await Otp.countDocuments({ email: EMAIL })).toBe(1);
+        await expect(verifyEmailOtpService({ email: EMAIL, otp: FRESH })).resolves.toBeUndefined();
     });
 });
