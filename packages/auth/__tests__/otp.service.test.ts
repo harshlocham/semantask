@@ -4,7 +4,9 @@ import { hashPassword } from "../password/hash";
 const { otpModel, userModel, registerServiceMock } = vi.hoisted(() => ({
     otpModel: {
         findOne: vi.fn(),
+        findOneAndUpdate: vi.fn(),
         deleteMany: vi.fn(),
+        deleteOne: vi.fn(),
         create: vi.fn(),
     },
     userModel: {
@@ -26,6 +28,8 @@ vi.mock("../services/register.service", () => ({
 }));
 
 import {
+    OTP_MAX_ATTEMPTS,
+    OtpAttemptsExceededError,
     sendEmailOtpService,
     verifyEmailOtpService,
     verifyOtpAndRegisterService,
@@ -75,21 +79,23 @@ describe("otp.service", () => {
 
     it("rejects expired OTP and cleans it up", async () => {
         const old = new Date(Date.now() - 6 * 60 * 1000);
-        otpModel.findOne.mockResolvedValueOnce({ createdAt: old, otp: "ignored" });
-        otpModel.deleteMany.mockResolvedValueOnce({ deletedCount: 1 });
+        otpModel.findOneAndUpdate.mockResolvedValueOnce({ _id: "otp-old", createdAt: old, otp: "ignored", attempts: 1 });
+        otpModel.deleteOne.mockResolvedValueOnce({ deletedCount: 1 });
 
         await expect(
             verifyEmailOtpService({ email: "test@example.com", otp: "123456" })
         ).rejects.toThrow("Invalid or expired OTP");
 
-        expect(otpModel.deleteMany).toHaveBeenCalledWith({ email: "test@example.com" });
+        expect(otpModel.deleteOne).toHaveBeenCalledWith({ _id: "otp-old" });
+        expect(otpModel.deleteMany).not.toHaveBeenCalled();
     });
 
     it("rejects invalid OTP", async () => {
         const hashed = await hashPassword("123456");
-        otpModel.findOne.mockResolvedValueOnce({
+        otpModel.findOneAndUpdate.mockResolvedValueOnce({
             createdAt: new Date(),
             otp: hashed,
+            attempts: 1,
         });
 
         await expect(
@@ -99,9 +105,10 @@ describe("otp.service", () => {
 
     it("verifies OTP and registers user when not found", async () => {
         const hashed = await hashPassword("123456");
-        otpModel.findOne.mockResolvedValueOnce({
+        otpModel.findOneAndUpdate.mockResolvedValueOnce({
             createdAt: new Date(),
             otp: hashed,
+            attempts: 1,
         });
         otpModel.deleteMany.mockResolvedValue({ deletedCount: 1 });
 
@@ -125,9 +132,10 @@ describe("otp.service", () => {
 
     it("verifies OTP and returns existing user without registering", async () => {
         const hashed = await hashPassword("123456");
-        otpModel.findOne.mockResolvedValueOnce({
+        otpModel.findOneAndUpdate.mockResolvedValueOnce({
             createdAt: new Date(),
             otp: hashed,
+            attempts: 1,
         });
         otpModel.deleteMany.mockResolvedValue({ deletedCount: 1 });
 
@@ -143,5 +151,89 @@ describe("otp.service", () => {
 
         expect(registerServiceMock).not.toHaveBeenCalled();
         expect(user).toBe(existingUser);
+    });
+
+    it("claims an attempt before comparing the code", async () => {
+        const hashed = await hashPassword("123456");
+        otpModel.findOneAndUpdate.mockResolvedValueOnce({ createdAt: new Date(), otp: hashed, attempts: 1 });
+        otpModel.deleteMany.mockResolvedValueOnce({ deletedCount: 1 });
+
+        await verifyEmailOtpService({ email: " Test@Example.com ", otp: "123456" });
+
+        expect(otpModel.findOneAndUpdate).toHaveBeenCalledWith(
+            { email: "test@example.com", attempts: { $not: { $gte: OTP_MAX_ATTEMPTS } } },
+            { $inc: { attempts: 1 } },
+            { new: true }
+        );
+        expect(otpModel.deleteMany).toHaveBeenCalledWith({ email: "test@example.com" });
+    });
+
+    it("keeps the code after a wrong guess that is under the cap", async () => {
+        const hashed = await hashPassword("123456");
+        otpModel.findOneAndUpdate.mockResolvedValueOnce({
+            createdAt: new Date(),
+            otp: hashed,
+            attempts: OTP_MAX_ATTEMPTS - 1,
+        });
+
+        await expect(
+            verifyEmailOtpService({ email: "test@example.com", otp: "000000" })
+        ).rejects.toThrow("Invalid or expired OTP");
+        expect(otpModel.deleteMany).not.toHaveBeenCalled();
+        expect(otpModel.deleteOne).not.toHaveBeenCalled();
+    });
+
+    it("deletes only the evaluated code when the last allowed guess is wrong", async () => {
+        const hashed = await hashPassword("123456");
+        otpModel.findOneAndUpdate.mockResolvedValueOnce({
+            _id: "otp-1",
+            createdAt: new Date(),
+            otp: hashed,
+            attempts: OTP_MAX_ATTEMPTS,
+        });
+        otpModel.deleteOne.mockResolvedValueOnce({ deletedCount: 1 });
+
+        await expect(
+            verifyEmailOtpService({ email: "test@example.com", otp: "000000" })
+        ).rejects.toBeInstanceOf(OtpAttemptsExceededError);
+        expect(otpModel.deleteOne).toHaveBeenCalledWith({ _id: "otp-1" });
+        expect(otpModel.deleteMany).not.toHaveBeenCalled();
+    });
+
+    it("refuses and deletes only a code whose attempts are used up", async () => {
+        otpModel.findOneAndUpdate.mockResolvedValueOnce(null);
+        otpModel.deleteMany.mockResolvedValueOnce({ deletedCount: 1 });
+
+        await expect(
+            verifyEmailOtpService({ email: "test@example.com", otp: "123456" })
+        ).rejects.toBeInstanceOf(OtpAttemptsExceededError);
+        expect(otpModel.deleteMany).toHaveBeenCalledWith({
+            email: "test@example.com",
+            attempts: { $gte: OTP_MAX_ATTEMPTS },
+        });
+    });
+
+    it("reports a missing code as invalid", async () => {
+        otpModel.findOneAndUpdate.mockResolvedValueOnce(null);
+        otpModel.deleteMany.mockResolvedValueOnce({ deletedCount: 0 });
+
+        await expect(
+            verifyEmailOtpService({ email: "test@example.com", otp: "123456" })
+        ).rejects.toThrow("Invalid or expired OTP");
+    });
+
+    it("does not register a user when the attempts are used up", async () => {
+        otpModel.findOneAndUpdate.mockResolvedValueOnce(null);
+        otpModel.deleteMany.mockResolvedValueOnce({ deletedCount: 1 });
+
+        await expect(
+            verifyOtpAndRegisterService({
+                email: "test@example.com",
+                otp: "123456",
+                username: "Test User",
+                password: "secret123",
+            })
+        ).rejects.toBeInstanceOf(OtpAttemptsExceededError);
+        expect(registerServiceMock).not.toHaveBeenCalled();
     });
 });

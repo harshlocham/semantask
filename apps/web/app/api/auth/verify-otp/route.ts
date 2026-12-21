@@ -1,16 +1,54 @@
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import { connectToDatabase } from "@/lib/Db/db";
-import { verifyOtpAndRegisterService } from "@semantask/auth";
+import { authRateLimitResponse, enforceAuthRateLimit } from "@/lib/utils/rateLimiter";
+import {
+    logAuthEventBestEffort,
+    OtpAttemptsExceededError,
+    verifyOtpAndRegisterService,
+} from "@semantask/auth";
 
-export async function POST(req: Request) {
+function safeIpAddress(req: NextRequest): string {
+    const xForwardedFor = req.headers.get("x-forwarded-for") || "";
+    return xForwardedFor.split(",")[0]?.trim() || "unknown";
+}
+
+export async function POST(req: NextRequest) {
+    const ipAddress = safeIpAddress(req);
+    const userAgent = req.headers.get("user-agent") || undefined;
+    let email = "";
+
     try {
-        await connectToDatabase();
-        const { email, otp, name, password } = await req.json();
+        const body = await req.json();
+        email = String(body?.email || "").trim();
+        const otp = String(body?.otp || "");
+        const name = String(body?.name || "");
+        const password = String(body?.password || "");
+
+        // This is the only route that creates password accounts, so it uses the
+        // "register" limits, per IP and per email.
+        const rateLimit = await enforceAuthRateLimit({
+            endpoint: "register",
+            ipAddress,
+            identifier: email,
+            enableBackoff: true,
+        });
+        if (!rateLimit.allowed) {
+            await logAuthEventBestEffort({
+                eventType: "register_failed",
+                outcome: "failure",
+                email,
+                ipAddress,
+                userAgent,
+                reason: "rate_limited",
+            });
+            return authRateLimitResponse(rateLimit);
+        }
 
         if (!email || !otp || !name || !password) {
             return NextResponse.json({ success: false, error: "Email, OTP, name and password are required" }, { status: 400 });
         }
 
+        await connectToDatabase();
         await verifyOtpAndRegisterService({
             email,
             otp,
@@ -20,6 +58,17 @@ export async function POST(req: Request) {
 
         return NextResponse.json({ success: true, message: "OTP verified successfully" });
     } catch (error) {
+        if (error instanceof OtpAttemptsExceededError) {
+            await logAuthEventBestEffort({
+                eventType: "register_failed",
+                outcome: "failure",
+                email,
+                ipAddress,
+                userAgent,
+                reason: "otp_attempts_exceeded",
+            });
+            return NextResponse.json({ success: false, error: error.message }, { status: 429 });
+        }
         console.log("Verify OTP error:", error);
         if (error instanceof Error) {
             return NextResponse.json({ success: false, error: error.message }, { status: 400 });
