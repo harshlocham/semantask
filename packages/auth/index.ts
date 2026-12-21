@@ -36,6 +36,8 @@ export {
 export type { GoogleUserProfile } from "./services/google-id-token";
 export { verifyGoogleIdToken } from "./services/google-id-token";
 export {
+    OTP_MAX_ATTEMPTS,
+    OtpAttemptsExceededError,
     sendEmailOtpService,
     verifyEmailOtpService,
     verifyOtpAndRegisterService,
