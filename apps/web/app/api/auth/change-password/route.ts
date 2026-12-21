@@ -7,6 +7,7 @@ import {
     buildExpiredCookie,
     logAuthEventBestEffort,
 } from "@semantask/auth";
+import { checkPasswordPolicy, passwordPolicyMessage } from "@semantask/types";
 import { clearCachedUserState } from "@/lib/utils/auth/userStateCache";
 import { enforceAuthRateLimit, authRateLimitResponse } from "@/lib/utils/rateLimiter";
 
@@ -76,8 +77,9 @@ export async function POST(req: NextRequest) {
             );
         }
 
-        // Validate password strength
-        if (newPassword.length < 8) {
+        // The shared password policy (also enforced by changePasswordService).
+        const policyViolation = checkPasswordPolicy(newPassword);
+        if (policyViolation) {
             await logAuthEventBestEffort({
                 eventType: "password_change_failed" as const,
                 outcome: "failure",
@@ -87,7 +89,7 @@ export async function POST(req: NextRequest) {
                 reason: "weak_password",
             });
             return NextResponse.json(
-                { error: "Password must be at least 8 characters long" },
+                { error: passwordPolicyMessage(policyViolation) },
                 { status: 400 }
             );
         }

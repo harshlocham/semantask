@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { authenticatedFetch } from "@/lib/utils/api";
+import { checkPasswordPolicy, passwordPolicyMessage } from "@semantask/types";
 
 export default function AccountPage() {
     const router = useRouter();
@@ -20,8 +21,9 @@ export default function AccountPage() {
     async function changePassword() {
         setPasswordMessage(null);
         setPasswordError(null);
-        if (newPassword.length < 8) {
-            setPasswordError("New password must be at least 8 characters.");
+        const passwordViolation = checkPasswordPolicy(newPassword);
+        if (passwordViolation) {
+            setPasswordError(`${passwordPolicyMessage(passwordViolation)}.`);
             return;
         }
         setChanging(true);
