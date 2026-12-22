@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Sparkles } from "lucide-react";
@@ -8,7 +8,9 @@ import type { WorkSuggestionRecord } from "@semantask/types";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { useUser } from "@/context/UserContext";
 import useChatStore from "@/store/chat-store";
+import useTaskStore from "@/store/task-store";
 import useWorkSuggestionStore from "@/store/work-suggestion-store";
 import { PriorityBadge } from "@/components/work-suggestions/priority-badge";
 import {
@@ -17,6 +19,7 @@ import {
     requestTaskExecutionApi,
 } from "@/lib/utils/api";
 import { taskHref } from "@/lib/work-links";
+import { SuggestionReviewForm, type SuggestionReviewValues } from "./suggestion-review-form";
 import { useTaskExecutionAvailability } from "@/hooks/useTaskExecutionAvailability";
 import {
     suggestionConfidencePercent,
@@ -46,6 +49,16 @@ export function ConversationSuggestionCard({
     const [pending, setPending] = useState<"accept" | "dismiss" | "tools" | null>(null);
     const [error, setError] = useState<string | null>(null);
     const [dismissOpen, setDismissOpen] = useState(false);
+    const [reviewOpen, setReviewOpen] = useState(false);
+    const reviewButtonRef = useRef<HTMLButtonElement>(null);
+    const { user } = useUser();
+    const upsertTask = useTaskStore((s) => s.upsertTask);
+    // The task can have a corrected title. `createdBy` is empty on the store's
+    // placeholder for a task that has not loaded yet, whose title is not real.
+    const taskTitle = useTaskStore((s) => {
+        const task = suggestion.convertedTaskId ? s.tasksById[suggestion.convertedTaskId] : undefined;
+        return task?.createdBy ? task.title : null;
+    });
 
     const proposed = suggestion.status === "proposed";
     const converted = suggestion.status === "converted" && Boolean(suggestion.convertedTaskId);
@@ -60,11 +73,12 @@ export function ConversationSuggestionCard({
         .map((id) => participants?.find((member) => String(member._id) === String(id))?.username)
         .filter((name): name is string => Boolean(name));
 
-    async function accept() {
+    async function accept(values: SuggestionReviewValues) {
         setPending("accept");
         setError(null);
         try {
-            const result = await acceptWorkSuggestionApi(suggestion._id);
+            const result = await acceptWorkSuggestionApi(suggestion._id, values);
+            upsertTask(result.task);
             applySuggestion(suggestion.conversationId, result.suggestion);
         } catch (acceptError) {
             setError(acceptError instanceof Error ? acceptError.message : "Accept failed");
@@ -119,7 +133,7 @@ export function ConversationSuggestionCard({
                     {proposed ? "Suggested" : "Task created"}
                 </span>
             </div>
-            <p className="mt-1.5 text-sm font-semibold text-foreground">{suggestion.title}</p>
+            <p className="mt-1.5 text-sm font-semibold text-foreground">{taskTitle ?? suggestion.title}</p>
             {proposed ? (
                 <>
                     <p className="mt-0.5 text-xs text-muted-foreground" data-testid="conversation-suggestion-outcome">
@@ -135,7 +149,7 @@ export function ConversationSuggestionCard({
                 </p>
             )}
 
-            {proposed ? (
+            {proposed && !reviewOpen ? (
                 <dl className="mt-2.5 grid grid-cols-[88px_1fr] gap-x-3 gap-y-1.5 text-xs">
                     <dt className="text-muted-foreground">Assignee</dt>
                     <dd className="truncate font-medium text-foreground">
@@ -162,7 +176,23 @@ export function ConversationSuggestionCard({
                 </dl>
             ) : null}
 
-            {proposed ? (
+            {proposed && reviewOpen ? (
+                <SuggestionReviewForm
+                    suggestion={suggestion}
+                    participants={participants ?? []}
+                    currentUserId={user?._id ? String(user._id) : null}
+                    submitting={pending === "accept"}
+                    onSubmit={(values) => void accept(values)}
+                    onCancel={() => {
+                        setReviewOpen(false);
+                        setError(null);
+                        // Back to where the keyboard was, once the button is there again.
+                        requestAnimationFrame(() => reviewButtonRef.current?.focus());
+                    }}
+                />
+            ) : null}
+
+            {proposed && !reviewOpen ? (
                 <div className="mt-3 space-y-2">
                     {dismissOpen ? (
                         <div className="space-y-1">
@@ -199,14 +229,19 @@ export function ConversationSuggestionCard({
                             Dismiss
                         </Button>
                         <Button
+                            ref={reviewButtonRef}
                             type="button"
                             size="sm"
                             className="h-8"
-                            data-testid="conversation-suggestion-accept"
+                            data-testid="conversation-suggestion-review-open"
                             disabled={pending !== null}
-                            onClick={() => void accept()}
+                            onClick={() => {
+                                setDismissOpen(false);
+                                setError(null);
+                                setReviewOpen(true);
+                            }}
                         >
-                            {pending === "accept" ? "Accepting…" : "Review & approve"}
+                            Review
                         </Button>
                     </div>
                 </div>

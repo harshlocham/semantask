@@ -256,6 +256,44 @@ describe("work-suggestion mutations", () => {
             expect(payload.event).toBe("suggestion.converted");
         });
 
+        it("uses a corrected title for the task only", async () => {
+            const converted = buildSuggestion({
+                status: "converted",
+                convertedTaskId: new Types.ObjectId(taskId),
+            });
+            suggestionFindById.mockReturnValue({ exec: jest.fn().mockResolvedValue(buildSuggestion()) });
+            taskFindOne.mockReturnValue({ exec: jest.fn().mockResolvedValue(null) });
+            createTask.mockResolvedValue(buildTask({ title: "Follow up with design" }));
+            suggestionFindOneAndUpdate.mockReturnValue({ exec: jest.fn().mockResolvedValue(converted) });
+
+            const result = await acceptWorkSuggestion({
+                suggestionId,
+                actorUserId,
+                title: "  Follow up with design ",
+            });
+
+            expect(createTask).toHaveBeenCalledWith(
+                expect.objectContaining({ title: "Follow up with design" })
+            );
+            expect(result.suggestion.title).toBe("Follow up with the team");
+            const update = suggestionFindOneAndUpdate.mock.calls[0][1] as { $set: Record<string, unknown> };
+            expect(update.$set).not.toHaveProperty("title");
+            const topics = enqueueOutboxEvent.mock.calls.map((call) => (call[0] as { topic: string }).topic);
+            expect(topics.some((topic) => topic.startsWith("task.execution."))).toBe(false);
+        });
+
+        it("rejects an invalid title before creating anything", async () => {
+            suggestionFindById.mockReturnValue({ exec: jest.fn().mockResolvedValue(buildSuggestion()) });
+
+            for (const title of ["  a ", "a".repeat(201)]) {
+                await expect(
+                    acceptWorkSuggestion({ suggestionId, actorUserId, title })
+                ).rejects.toBeInstanceOf(ValidationError);
+            }
+            expect(createTask).not.toHaveBeenCalled();
+            expect(suggestionFindOneAndUpdate).not.toHaveBeenCalled();
+        });
+
         it("keeps suggestion proposed when task creation fails", async () => {
             suggestionFindById.mockReturnValue({
                 exec: jest.fn().mockResolvedValue(buildSuggestion()),

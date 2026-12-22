@@ -79,6 +79,8 @@ export type WorkSuggestionListResult = {
 export type AcceptWorkSuggestionInput = {
     suggestionId: string;
     actorUserId: string;
+    /** Title for the new task. The suggestion keeps its own. */
+    title?: string;
     assignees?: string[];
     dueAt?: string | Date | null;
     priority?: TaskPriority;
@@ -108,6 +110,10 @@ export type AssignWorkSuggestionResult = {
     task: TaskRecord;
 };
 
+// Same limits as the Task model.
+const TASK_TITLE_MIN_LENGTH = 3;
+const TASK_TITLE_MAX_LENGTH = 200;
+
 const TASK_PRIORITIES: readonly TaskPriority[] = ["low", "medium", "high", "urgent"];
 
 function isTaskPriority(value: unknown): value is TaskPriority {
@@ -116,6 +122,19 @@ function isTaskPriority(value: unknown): value is TaskPriority {
 
 function buildAcceptDedupeKey(suggestionId: string): string {
     return `suggestion.accept::${suggestionId}`;
+}
+
+function resolveTitle(override: string | undefined, suggested: string): string {
+    if (override === undefined) {
+        return suggested;
+    }
+    const title = typeof override === "string" ? override.trim() : "";
+    if (title.length < TASK_TITLE_MIN_LENGTH || title.length > TASK_TITLE_MAX_LENGTH) {
+        throw new ValidationError(
+            `Title must be ${TASK_TITLE_MIN_LENGTH} to ${TASK_TITLE_MAX_LENGTH} characters`
+        );
+    }
+    return title;
 }
 
 function resolvePriority(
@@ -181,6 +200,7 @@ async function findTaskByDedupeKey(dedupeKey: string): Promise<ITask | null> {
 async function createOrReuseAcceptTask(input: {
     suggestion: IWorkSuggestion;
     actorUserId: string;
+    title: string;
     assignees: string[];
     dueAt: Date | null;
     priority: TaskPriority;
@@ -201,7 +221,7 @@ async function createOrReuseAcceptTask(input: {
                 : null,
             parentTaskId: null,
             suggestionId,
-            title: input.suggestion.title,
+            title: input.title,
             description: input.suggestion.requestedOutcome || input.suggestion.summary || "",
             assignees: input.assignees,
             dueAt: input.dueAt,
@@ -648,6 +668,7 @@ export async function acceptWorkSuggestion(
         throw new ConflictError(`Suggestion cannot be accepted from status=${suggestion.status}`);
     }
 
+    const title = resolveTitle(input.title, suggestion.title);
     const assignees = resolveAssignees(input.assignees, suggestion.candidates?.assigneeCandidates);
     const dueAt = resolveDueAt(input.dueAt, suggestion.candidates?.dueAtCandidate ?? null);
     const priority = resolvePriority(
@@ -662,6 +683,7 @@ export async function acceptWorkSuggestion(
     const { task, created: taskCreated } = await createOrReuseAcceptTask({
         suggestion,
         actorUserId: input.actorUserId,
+        title,
         assignees,
         dueAt,
         priority,

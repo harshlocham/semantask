@@ -205,12 +205,39 @@ describe("WorkInboxView", () => {
         fireEvent.click(screen.getByTestId("suggestion-accept"));
 
         await waitFor(() => {
-            expect(acceptWorkSuggestionApi).toHaveBeenCalledWith("sug-1", {});
+            expect(acceptWorkSuggestionApi).toHaveBeenCalledWith("sug-1", {
+                assignees: ["507f1f77bcf86cd799439099"],
+            });
         });
         expect(decideTaskApproval).not.toHaveBeenCalled();
         expect(requestTaskExecutionApi).not.toHaveBeenCalled();
         expect(await screen.findByTestId("work-inbox-empty")).toBeInTheDocument();
         expect(refreshConversation).toHaveBeenCalledWith("507f1f77bcf86cd799439014");
+    });
+
+    it("sends an explicit empty owner when Unassigned is chosen over the AI's suggestion", async () => {
+        window.localStorage.setItem("semantask.activeOrganizationId", "507f1f77bcf86cd799439015");
+        listWorkSuggestions.mockResolvedValue({
+            items: [buildSuggestion()],
+            pagination: { page: 1, limit: 20, total: 1, totalPages: 1 },
+        });
+        acceptWorkSuggestionApi.mockResolvedValue({
+            suggestion: buildSuggestion({ status: "converted", convertedTaskId: "task-1" }),
+            task: { _id: "task-1", assignees: [] },
+        });
+
+        renderWithQuery(<WorkInboxView />);
+        const owner = await screen.findByTestId("suggestion-assignees");
+        // Not in the member list, but shown rather than passed off as "Unassigned".
+        expect(owner).toHaveValue("507f1f77bcf86cd799439099");
+        expect(screen.getByRole("option", { name: "Suggested person" })).toBeInTheDocument();
+
+        fireEvent.change(owner, { target: { value: "" } });
+        fireEvent.click(screen.getByTestId("suggestion-accept"));
+
+        await waitFor(() => {
+            expect(acceptWorkSuggestionApi).toHaveBeenCalledWith("sug-1", { assignees: [] });
+        });
     });
 
     it("requests execution via Allow AI tools on converted rows only", async () => {

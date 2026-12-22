@@ -96,9 +96,11 @@ export async function proposeExecutionFromSuggestion(input: {
         : null;
     const sourceContent = typeof message?.content === "string" ? message.content : input.suggestion.summary;
     const outcome = input.suggestion.requestedOutcome || input.suggestion.summary || input.suggestion.title;
+    // The task title, which the reviewer may have corrected on accept.
+    const title = input.task.title;
     const drafted = draftExecutionParameters({
         tool,
-        title: input.suggestion.title,
+        title,
         outcome,
         sourceContent,
     });
@@ -125,7 +127,7 @@ export async function proposeExecutionFromSuggestion(input: {
             messageId: input.suggestion.messageId.toString(),
             parameters: drafted.parameters,
             executionState: policy === "prohibited" ? "blocked" : "approval_pending",
-            summary: `Proposed ${tool.replace(/_/g, " ")} for “${input.suggestion.title}”.`,
+            summary: `Proposed ${tool.replace(/_/g, " ")} for “${title}”.`,
             error: policy === "prohibited"
                 ? reason
                 : drafted.paramsComplete

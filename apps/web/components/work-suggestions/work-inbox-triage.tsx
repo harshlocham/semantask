@@ -67,17 +67,27 @@ export function WorkInboxTriage({
         return map;
     }, [members]);
 
-    const selectableIds = useMemo(() => {
-        const ids = new Set<string>();
-        if (currentUserId) ids.add(currentUserId);
-        for (const member of members) ids.add(member.userId);
-        return ids;
-    }, [currentUserId, members]);
-
     const candidateDefaults = useMemo(
         () => uniqueIds(suggestion.candidates.assigneeCandidates ?? []),
         [suggestion.candidates.assigneeCandidates]
     );
+
+    // The AI's pick can be missing from the options: members still loading, or a
+    // personal workspace, which lists only "Me". Accept sends exactly what the
+    // picker shows, so it has to show that person instead of "Unassigned".
+    const unlistedSuggestedId = useMemo(() => {
+        if (!isProposed) return null;
+        const listed = candidateDefaults.some((id) => id === currentUserId || memberById.has(id));
+        return listed ? null : candidateDefaults[0] ?? null;
+    }, [isProposed, candidateDefaults, currentUserId, memberById]);
+
+    const selectableIds = useMemo(() => {
+        const ids = new Set<string>();
+        if (currentUserId) ids.add(currentUserId);
+        for (const member of members) ids.add(member.userId);
+        if (unlistedSuggestedId) ids.add(unlistedSuggestedId);
+        return ids;
+    }, [currentUserId, members, unlistedSuggestedId]);
 
     function defaultOwner(from: string[]): string[] {
         const seed = uniqueIds(from.length > 0 ? from : candidateDefaults);
@@ -107,7 +117,10 @@ export function WorkInboxTriage({
     const selectedOwnerId = selectedMemberIds[0] ?? UNASSIGNED;
     const currentOwners = displayedOwners
         .filter((id) => selectableIds.has(id) || memberById.has(id))
-        .map((id) => memberById.get(id)?.user ?? { id, username: "Unknown user" });
+        .map((id) => memberById.get(id)?.user ?? {
+            id,
+            username: id === unlistedSuggestedId ? "Suggested person" : "Unknown user",
+        });
 
     return (
         <div className="space-y-1.5" data-testid="work-inbox-triage">
@@ -125,6 +138,9 @@ export function WorkInboxTriage({
                     }}
                 >
                     <option value={UNASSIGNED}>Unassigned</option>
+                    {unlistedSuggestedId ? (
+                        <option value={unlistedSuggestedId}>Suggested person</option>
+                    ) : null}
                     {currentUserId ? <option value={currentUserId}>Me</option> : null}
                     {members
                         .filter((member) => member.userId !== currentUserId)
@@ -215,7 +231,11 @@ export function WorkInboxTriage({
                     : aiToolsBlockedMessage
                         ? aiToolsBlockedMessage
                         : "Allow AI tools requests execution approval — separate from accepting a suggestion."}
-                {!organizationId ? " Personal workspace: Me or Unassigned only." : null}
+                {!organizationId
+                    ? unlistedSuggestedId
+                        ? " Personal workspace: the suggested person, Me or Unassigned only."
+                        : " Personal workspace: Me or Unassigned only."
+                    : null}
             </p>
 
             {actionError ? (

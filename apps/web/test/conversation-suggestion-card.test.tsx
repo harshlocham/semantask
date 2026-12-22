@@ -30,7 +30,21 @@ jest.mock("@/store/work-suggestion-store", () => {
     return { __esModule: true, default: store };
 });
 
+const alice = { _id: "user-1", username: "Alice" };
+const bob = { _id: "user-2", username: "Bob" };
+
+jest.mock("@/store/chat-store", () => ({
+    __esModule: true,
+    default: (selector: (state: unknown) => unknown) =>
+        selector({ selectedConversation: { participants: [alice, bob] } }),
+}));
+
+jest.mock("@/context/UserContext", () => ({
+    useUser: () => ({ user: bob }),
+}));
+
 import { ConversationSuggestionCard } from "@/components/chat/conversation-suggestion-card";
+import useTaskStore from "@/store/task-store";
 
 function buildSuggestion(overrides: Partial<WorkSuggestionRecord> = {}): WorkSuggestionRecord {
     return {
@@ -68,14 +82,18 @@ describe("ConversationSuggestionCard", () => {
         getTaskExecutionAvailabilityApi.mockResolvedValue({ executionMode: "require_approval", canRequest: true, workspace: "organization" });
         applySuggestion.mockReset();
         push.mockReset();
+        useTaskStore.setState({ tasksById: {}, tasksByConversation: {} });
     });
 
-    it("shows suggestion fields and does not start tools on accept", async () => {
+    it("shows suggestion fields and creates the task only after the review step", async () => {
         const converted = buildSuggestion({
             status: "converted",
             convertedTaskId: "task-1",
         });
-        acceptWorkSuggestionApi.mockResolvedValue({ suggestion: converted, task: { _id: "task-1" } });
+        acceptWorkSuggestionApi.mockResolvedValue({
+            suggestion: converted,
+            task: { _id: "task-1", conversationId: "conv-1", title: "Send the Q3 update", createdBy: "user-2" },
+        });
 
         render(<ConversationSuggestionCard suggestion={buildSuggestion()} />);
 
@@ -85,18 +103,123 @@ describe("ConversationSuggestionCard", () => {
         expect(screen.getByTestId("conversation-suggestion-outcome")).toHaveTextContent(
             "Email the team the Q3 numbers"
         );
-        expect(screen.getByText("1 suggested")).toBeInTheDocument();
+        expect(screen.getByText("Alice")).toBeInTheDocument();
         expect(screen.getByText("high")).toBeInTheDocument();
         expect(screen.getByText("82%")).toBeInTheDocument();
         expect(screen.queryByTestId("conversation-suggestion-tools")).toBeNull();
 
-        fireEvent.click(screen.getByTestId("conversation-suggestion-accept"));
+        const review = screen.getByRole("button", { name: "Review" });
+        fireEvent.click(review);
+        expect(acceptWorkSuggestionApi).not.toHaveBeenCalled();
 
+        // Pre-filled with the AI's guesses.
+        expect(screen.getByLabelText("Title")).toHaveValue("Send the Q3 update");
+        expect(screen.getByLabelText("Title")).toHaveFocus();
+        expect(screen.getByLabelText("Owner")).toHaveValue("user-1");
+        expect(screen.getByRole("option", { name: "Bob (me)" })).toBeInTheDocument();
+        expect(screen.getByLabelText("Priority")).toHaveValue("high");
+
+        fireEvent.click(screen.getByRole("button", { name: "Create task" }));
+
+        // An untouched title and date are left to the server, which has the originals.
         await waitFor(() => {
-            expect(acceptWorkSuggestionApi).toHaveBeenCalledWith("sug-1");
+            expect(acceptWorkSuggestionApi).toHaveBeenCalledWith("sug-1", {
+                assignees: ["user-1"],
+                priority: "high",
+            });
         });
+        expect(acceptWorkSuggestionApi).toHaveBeenCalledTimes(1);
         expect(requestTaskExecutionApi).not.toHaveBeenCalled();
         expect(applySuggestion).toHaveBeenCalledWith("conv-1", converted);
+    });
+
+    it("sends the corrected fields, and the due date runs to the end of that day", async () => {
+        acceptWorkSuggestionApi.mockResolvedValue({
+            suggestion: buildSuggestion({ status: "converted", convertedTaskId: "task-1" }),
+            task: { _id: "task-1", conversationId: "conv-1", title: "Send the Q4 update", createdBy: "user-2" },
+        });
+        render(<ConversationSuggestionCard suggestion={buildSuggestion()} />);
+        fireEvent.click(screen.getByRole("button", { name: "Review" }));
+
+        fireEvent.change(screen.getByLabelText("Title"), { target: { value: "  Send the Q4 update " } });
+        fireEvent.change(screen.getByLabelText("Owner"), { target: { value: "user-2" } });
+        fireEvent.change(screen.getByLabelText("Due date"), { target: { value: "2026-12-31" } });
+        fireEvent.change(screen.getByLabelText("Priority"), { target: { value: "low" } });
+        fireEvent.submit(screen.getByTestId("conversation-suggestion-review"));
+
+        await waitFor(() => {
+            expect(acceptWorkSuggestionApi).toHaveBeenCalledWith("sug-1", {
+                title: "Send the Q4 update",
+                assignees: ["user-2"],
+                dueAt: new Date(2026, 11, 31, 23, 59, 59).toISOString(),
+                priority: "low",
+            });
+        });
+    });
+
+    it("sends an explicit empty owner and due date when they are cleared", async () => {
+        acceptWorkSuggestionApi.mockRejectedValue(new Error("Conversation is archived"));
+        render(<ConversationSuggestionCard suggestion={buildSuggestion()} />);
+        fireEvent.click(screen.getByRole("button", { name: "Review" }));
+
+        fireEvent.change(screen.getByLabelText("Owner"), { target: { value: "" } });
+        fireEvent.change(screen.getByLabelText("Due date"), { target: { value: "" } });
+        fireEvent.click(screen.getByRole("button", { name: "Create task" }));
+
+        await waitFor(() => {
+            expect(acceptWorkSuggestionApi).toHaveBeenCalledWith("sug-1", {
+                assignees: [],
+                dueAt: null,
+                priority: "high",
+            });
+        });
+        // A failure keeps the form and what was entered.
+        expect(await screen.findByTestId("conversation-suggestion-error")).toHaveTextContent("Conversation is archived");
+        expect(screen.getByLabelText("Owner")).toHaveValue("");
+        expect(applySuggestion).not.toHaveBeenCalled();
+    });
+
+    it("blocks a title that is too short, and Cancel creates nothing", async () => {
+        render(<ConversationSuggestionCard suggestion={buildSuggestion()} />);
+        fireEvent.click(screen.getByRole("button", { name: "Review" }));
+
+        fireEvent.change(screen.getByLabelText("Title"), { target: { value: " a " } });
+        expect(screen.getByRole("button", { name: "Create task" })).toBeDisabled();
+        expect(screen.getByText("Use at least 3 characters.")).toBeInTheDocument();
+        fireEvent.submit(screen.getByTestId("conversation-suggestion-review"));
+
+        fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+        expect(screen.queryByTestId("conversation-suggestion-review")).toBeNull();
+        await waitFor(() => expect(screen.getByRole("button", { name: "Review" })).toHaveFocus());
+        expect(acceptWorkSuggestionApi).not.toHaveBeenCalled();
+    });
+
+    it("keeps a suggested owner who is not in the participant list", () => {
+        render(
+            <ConversationSuggestionCard
+                suggestion={buildSuggestion({
+                    candidates: { assigneeCandidates: ["user-9"], dueAtCandidate: null, priorityCandidate: "" },
+                })}
+            />
+        );
+        fireEvent.click(screen.getByRole("button", { name: "Review" }));
+        expect(screen.getByLabelText("Owner")).toHaveDisplayValue("Suggested person");
+        expect(screen.getByLabelText("Priority")).toHaveValue("medium");
+    });
+
+    it("shows the task's title once converted, but not a placeholder's", () => {
+        const converted = buildSuggestion({ status: "converted", convertedTaskId: "task-1" });
+        const task = { _id: "task-1", conversationId: "conv-1", title: "Task", createdBy: "" };
+        useTaskStore.setState({ tasksById: { "task-1": task as never } });
+        const { rerender } = render(<ConversationSuggestionCard suggestion={converted} />);
+        expect(screen.getByText("Send the Q3 update")).toBeInTheDocument();
+
+        useTaskStore.setState({
+            tasksById: { "task-1": { ...task, title: "Send the Q4 update", createdBy: "user-2" } as never },
+        });
+        rerender(<ConversationSuggestionCard suggestion={converted} />);
+        expect(screen.getByText("Send the Q4 update")).toBeInTheDocument();
+        expect(screen.queryByText("Send the Q3 update")).toBeNull();
     });
 
     it("requires a reason before dismiss", async () => {
@@ -136,7 +259,7 @@ describe("ConversationSuggestionCard", () => {
             "href",
             "/work/task-9"
         );
-        expect(screen.queryByTestId("conversation-suggestion-accept")).toBeNull();
+        expect(screen.queryByTestId("conversation-suggestion-review-open")).toBeNull();
         expect(screen.getByTestId("conversation-suggestion-tools")).toHaveTextContent("Send email");
 
         const review = screen.getByTestId("conversation-suggestion-review-action");

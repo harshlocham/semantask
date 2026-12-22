@@ -105,9 +105,9 @@ export function useAcceptWorkSuggestion(listParams: WorkSuggestionsListParams) {
 
     return useMutation({
         mutationFn: ({ item, assignees }: AcceptVariables) =>
-            acceptWorkSuggestionApi(item._id, {
-                ...(assignees.length > 0 ? { assignees } : {}),
-            }),
+            // Always explicit, even when empty: leaving it out makes the server
+            // assign and notify the AI's suggested person.
+            acceptWorkSuggestionApi(item._id, { assignees }),
         onMutate: async ({ item, statusFilter }: AcceptVariables): Promise<ListCacheContext> => {
             await queryClient.cancelQueries({ queryKey: listKey });
             const previousItem =
