@@ -67,10 +67,11 @@ export const ProfilePictureUpload = ({ onUpdate, className }: ProfilePictureUplo
                 <Button
                     size="sm"
                     variant="secondary"
-                    className="absolute bottom-0 right-0 rounded-full p-2 opacity-0 group-hover:opacity-100 transition-opacity"
+                    className="absolute bottom-0 right-0 rounded-full p-2 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100 transition-opacity"
+                    aria-label="Upload profile picture"
                     onClick={() => setShowUpload(!showUpload)}
                 >
-                    <Camera size={16} />
+                    <Camera size={16} aria-hidden="true" />
                 </Button>
             </div>
 
