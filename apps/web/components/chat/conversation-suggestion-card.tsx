@@ -4,7 +4,7 @@ import { useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Sparkles } from "lucide-react";
-import type { WorkSuggestionRecord } from "@semantask/types";
+import type { TaskRecord, WorkSuggestionRecord } from "@semantask/types";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -36,6 +36,19 @@ function formatDue(iso: string | null | undefined) {
         month: "short",
         day: "numeric",
     });
+}
+
+/**
+ * Accepting reuses the task if one already exists for the suggestion, for example
+ * because someone else accepted it first. That task keeps its own values.
+ */
+function choicesApplied(values: SuggestionReviewValues, task: TaskRecord): boolean {
+    const time = (value: Date | string | null | undefined) => (value ? new Date(value).getTime() : null);
+    return (values.title === undefined || values.title === task.title)
+        && (values.dueAt === undefined || time(values.dueAt) === time(task.dueAt))
+        && values.priority === task.priority
+        && values.assignees.length === task.assignees.length
+        && values.assignees.every((id) => task.assignees.includes(id));
 }
 
 export function ConversationSuggestionCard({
@@ -78,8 +91,15 @@ export function ConversationSuggestionCard({
         setError(null);
         try {
             const result = await acceptWorkSuggestionApi(suggestion._id, values);
-            upsertTask(result.task);
+            // A socket update can arrive before this response; keep the newer task.
+            const stored = useTaskStore.getState().tasksById[result.task._id];
+            if (!stored?.createdBy || stored.version <= result.task.version) {
+                upsertTask(result.task);
+            }
             applySuggestion(suggestion.conversationId, result.suggestion);
+            if (!choicesApplied(values, result.task)) {
+                setError("This suggestion already had a task, so your changes were not applied. Open the task to edit it.");
+            }
         } catch (acceptError) {
             setError(acceptError instanceof Error ? acceptError.message : "Accept failed");
         } finally {

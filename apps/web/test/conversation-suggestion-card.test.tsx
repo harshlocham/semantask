@@ -73,6 +73,20 @@ function buildSuggestion(overrides: Partial<WorkSuggestionRecord> = {}): WorkSug
     };
 }
 
+function buildTask(overrides: Record<string, unknown> = {}) {
+    return {
+        _id: "task-1",
+        conversationId: "conv-1",
+        title: "Send the Q3 update",
+        assignees: ["user-1"],
+        dueAt: "2026-09-30T00:00:00.000Z",
+        priority: "high",
+        createdBy: "user-2",
+        version: 1,
+        ...overrides,
+    };
+}
+
 describe("ConversationSuggestionCard", () => {
     beforeEach(() => {
         acceptWorkSuggestionApi.mockReset();
@@ -92,7 +106,7 @@ describe("ConversationSuggestionCard", () => {
         });
         acceptWorkSuggestionApi.mockResolvedValue({
             suggestion: converted,
-            task: { _id: "task-1", conversationId: "conv-1", title: "Send the Q3 update", createdBy: "user-2" },
+            task: buildTask(),
         });
 
         render(<ConversationSuggestionCard suggestion={buildSuggestion()} />);
@@ -131,12 +145,19 @@ describe("ConversationSuggestionCard", () => {
         expect(acceptWorkSuggestionApi).toHaveBeenCalledTimes(1);
         expect(requestTaskExecutionApi).not.toHaveBeenCalled();
         expect(applySuggestion).toHaveBeenCalledWith("conv-1", converted);
+        expect(screen.queryByTestId("conversation-suggestion-error")).toBeNull();
+        expect(useTaskStore.getState().tasksById["task-1"]).toMatchObject({ version: 1 });
     });
 
     it("sends the corrected fields, and the due date runs to the end of that day", async () => {
         acceptWorkSuggestionApi.mockResolvedValue({
             suggestion: buildSuggestion({ status: "converted", convertedTaskId: "task-1" }),
-            task: { _id: "task-1", conversationId: "conv-1", title: "Send the Q4 update", createdBy: "user-2" },
+            task: buildTask({
+                title: "Send the Q4 update",
+                assignees: ["user-2"],
+                dueAt: new Date(2026, 11, 31, 23, 59, 59).toISOString(),
+                priority: "low",
+            }),
         });
         render(<ConversationSuggestionCard suggestion={buildSuggestion()} />);
         fireEvent.click(screen.getByRole("button", { name: "Review" }));
@@ -155,6 +176,38 @@ describe("ConversationSuggestionCard", () => {
                 priority: "low",
             });
         });
+        await waitFor(() => expect(applySuggestion).toHaveBeenCalled());
+        expect(screen.queryByTestId("conversation-suggestion-error")).toBeNull();
+    });
+
+    it("says so when an existing task was reused and the choices were not applied", async () => {
+        acceptWorkSuggestionApi.mockResolvedValue({
+            suggestion: buildSuggestion({ status: "converted", convertedTaskId: "task-1" }),
+            task: buildTask(),
+        });
+        render(<ConversationSuggestionCard suggestion={buildSuggestion()} />);
+        fireEvent.click(screen.getByRole("button", { name: "Review" }));
+        fireEvent.change(screen.getByLabelText("Title"), { target: { value: "Send the Q4 update" } });
+        fireEvent.click(screen.getByRole("button", { name: "Create task" }));
+
+        expect(await screen.findByTestId("conversation-suggestion-error")).toHaveTextContent(
+            "This suggestion already had a task, so your changes were not applied."
+        );
+        expect(applySuggestion).toHaveBeenCalled();
+    });
+
+    it("keeps a newer task that arrived before the accept response", async () => {
+        useTaskStore.setState({ tasksById: { "task-1": buildTask({ version: 2, title: "Renamed" }) as never } });
+        acceptWorkSuggestionApi.mockResolvedValue({
+            suggestion: buildSuggestion({ status: "converted", convertedTaskId: "task-1" }),
+            task: buildTask(),
+        });
+        render(<ConversationSuggestionCard suggestion={buildSuggestion()} />);
+        fireEvent.click(screen.getByRole("button", { name: "Review" }));
+        fireEvent.click(screen.getByRole("button", { name: "Create task" }));
+
+        await waitFor(() => expect(applySuggestion).toHaveBeenCalled());
+        expect(useTaskStore.getState().tasksById["task-1"]).toMatchObject({ version: 2, title: "Renamed" });
     });
 
     it("sends an explicit empty owner and due date when they are cleared", async () => {
