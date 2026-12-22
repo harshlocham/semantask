@@ -588,6 +588,7 @@ export async function listWorkBoard(params: {
     boardStatus?: BoardStatus;
     priority?: string;
     due?: "overdue" | "none";
+    today?: string;
     page?: number;
     limit?: number;
 }): Promise<WorkBoardListResult> {
@@ -597,6 +598,7 @@ export async function listWorkBoard(params: {
     if (params.boardStatus) searchParams.set("boardStatus", params.boardStatus);
     if (params.priority) searchParams.set("priority", params.priority);
     if (params.due) searchParams.set("due", params.due);
+    if (params.today) searchParams.set("today", params.today);
     if (params.page) searchParams.set("page", String(params.page));
     if (params.limit) searchParams.set("limit", String(params.limit));
 
@@ -643,9 +645,12 @@ export async function getOrgDashboardEnabled(): Promise<boolean> {
     return Boolean(payload?.data?.enabled);
 }
 
-export async function getOrganizationWorkSummary(organizationId: string): Promise<WorkSummary> {
+export async function getOrganizationWorkSummary(
+    organizationId: string,
+    today: string
+): Promise<WorkSummary> {
     const response = await authenticatedFetch(
-        `/api/organizations/${encodeURIComponent(organizationId)}/work-summary`
+        `/api/organizations/${encodeURIComponent(organizationId)}/work-summary?today=${encodeURIComponent(today)}`
     );
     const rawText = await response.text();
     const payload = parseAuthPayload(rawText) as ApiErrorPayload & {

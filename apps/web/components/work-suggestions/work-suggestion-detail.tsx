@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from "react";
 import Link from "next/link";
-import type { TaskPriority, WorkSuggestionRecord } from "@semantask/types";
+import { dueAtFromCalendarDate, type TaskPriority, type WorkSuggestionRecord } from "@semantask/types";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -15,6 +15,7 @@ import {
     WorkInboxTriage,
     type OrgMemberOption,
 } from "@/components/work-suggestions/work-inbox-triage";
+import { formatDueDay } from "@/lib/due-date";
 
 export type WorkSuggestionDetailViewProps = {
     loading: boolean;
@@ -138,7 +139,7 @@ export function WorkSuggestionDetailView({
     const isConverted = suggestion.status === "converted";
 
     const extraFields = () => {
-        const dueAt = dueAtInput.trim() ? new Date(dueAtInput).toISOString() : undefined;
+        const dueAt = dueAtInput.trim() ? dueAtFromCalendarDate(dueAtInput) : undefined;
         const priority = priorityInput || undefined;
         return {
             ...(dueAt !== undefined ? { dueAt } : {}),
@@ -198,7 +199,7 @@ export function WorkSuggestionDetailView({
                             <dt className="text-xs uppercase tracking-wide text-muted-foreground">Due candidate</dt>
                             <dd className="font-medium">
                                 {candidates.dueAtCandidate
-                                    ? formatTimestamp(candidates.dueAtCandidate)
+                                    ? formatDueDay(candidates.dueAtCandidate, { dateStyle: "medium" }, "—")
                                     : "—"}
                             </dd>
                         </div>
@@ -250,11 +251,11 @@ export function WorkSuggestionDetailView({
                     <CardContent className="space-y-4">
                         <div className="grid gap-3 sm:grid-cols-2">
                             <div className="space-y-2">
-                                <Label htmlFor="suggestion-due-at">Due at</Label>
+                                <Label htmlFor="suggestion-due-at">Due date</Label>
                                 <Input
                                     id="suggestion-due-at"
                                     data-testid="suggestion-due-at"
-                                    type="datetime-local"
+                                    type="date"
                                     value={dueAtInput}
                                     onChange={(event) => setDueAtInput(event.target.value)}
                                     disabled={actionPending}

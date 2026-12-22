@@ -53,6 +53,7 @@ export async function createMessage(data: CreateMessageInput, senderId: string) 
                 senderId,
                 content: saved.content,
                 messageType: saved.messageType,
+                ...(data.sentOn ? { sentOn: data.sentOn } : {}),
             },
         });
     };
@@ -103,6 +104,7 @@ export async function createMessage(data: CreateMessageInput, senderId: string) 
                     senderId,
                     content: saved.content,
                     messageType: saved.messageType,
+                    ...(data.sentOn ? { sentOn: data.sentOn } : {}),
                 },
                 session,
             });

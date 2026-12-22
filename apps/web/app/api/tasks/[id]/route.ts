@@ -135,7 +135,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
                     socketPayload: {
                         taskId: normalized._id,
                         conversationId: normalized.conversationId,
-                        patch: body,
+                        patch: body.dueAt === undefined ? body : { ...body, dueAt: normalized.dueAt },
                         previousVersion: before.version ?? 0,
                         newVersion: normalized.version,
                         updatedByType: "user",

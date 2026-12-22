@@ -11,6 +11,7 @@ import {
 } from "@semantask/db/models/ToolGrant";
 import {
     BOARD_STATUSES,
+    overdueCutoff,
     resolveBoardStatus,
     type BoardStatus,
     type WorkSummary,
@@ -140,7 +141,11 @@ function serializeOpenTask(
     };
 }
 
-export async function getOrganizationWorkSummary(organizationId: string): Promise<WorkSummary> {
+export async function getOrganizationWorkSummary(
+    organizationId: string,
+    /** The viewer's date (`YYYY-MM-DD`), which decides what is overdue. */
+    today?: string
+): Promise<WorkSummary> {
     await connectToDatabase();
 
     if (!isValidObjectId(organizationId)) {
@@ -150,6 +155,7 @@ export async function getOrganizationWorkSummary(organizationId: string): Promis
     const orgFilter = orgTaskFilter(organizationId);
     const openOr = openBoardStatusOrClause();
     const now = new Date();
+    const overdueBefore = overdueCutoff(today, now);
     const agingCutoff = new Date(now.getTime() - WORK_SUMMARY_AGING_MS);
     const openFilter = { ...orgFilter, $or: openOr };
 
@@ -177,7 +183,7 @@ export async function getOrganizationWorkSummary(organizationId: string): Promis
         TaskModel.countDocuments({ ...orgFilter, ...boardStatusQuery("done") }),
         TaskModel.countDocuments({
             ...openFilter,
-            dueAt: { $ne: null, $lt: now },
+            dueAt: { $ne: null, $lt: overdueBefore },
         }),
         TaskModel.countDocuments({
             ...orgFilter,
@@ -211,7 +217,7 @@ export async function getOrganizationWorkSummary(organizationId: string): Promis
             .lean<OpenTaskDoc[]>(),
         TaskModel.find({
             ...openFilter,
-            dueAt: { $ne: null, $lt: now },
+            dueAt: { $ne: null, $lt: overdueBefore },
         })
             .sort({ dueAt: 1 })
             .limit(ATTENTION_LIMIT)

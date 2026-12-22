@@ -1,6 +1,7 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
+import { localCalendarDate } from "@semantask/types";
 import { getOrganizationWorkSummary } from "@/lib/utils/api";
 import { queryKeys } from "@/lib/queries/keys";
 
@@ -13,10 +14,11 @@ export function mutationErrorMessage(error: unknown, fallback: string): string {
 
 export function useOrganizationWorkSummary(organizationId?: string | null) {
     const enabled = Boolean(organizationId);
+    const today = localCalendarDate();
 
     return useQuery({
-        queryKey: queryKeys.workSummary.detail(organizationId ?? null),
-        queryFn: () => getOrganizationWorkSummary(organizationId as string),
+        queryKey: queryKeys.workSummary.detail(organizationId ?? null, today),
+        queryFn: () => getOrganizationWorkSummary(organizationId as string, today),
         enabled,
     });
 }

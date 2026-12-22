@@ -12,10 +12,11 @@ import {
     ValidationError,
 } from "@semantask/services/organization-errors";
 import { isValidObjectId } from "@semantask/services/work-board.service";
+import { isCalendarDate } from "@semantask/types";
 
 type RouteContext = { params: Promise<{ id: string }> };
 
-export async function GET(_req: Request, context: RouteContext) {
+export async function GET(req: Request, context: RouteContext) {
     if (!isOrgDashboardEnabled()) {
         return NextResponse.json(
             { success: false, error: "Not found" },
@@ -36,11 +37,19 @@ export async function GET(_req: Request, context: RouteContext) {
         );
     }
 
+    const today = new URL(req.url).searchParams.get("today")?.trim() || undefined;
+    if (today && !isCalendarDate(today)) {
+        return NextResponse.json(
+            { success: false, error: "Invalid today" },
+            { status: 400 }
+        );
+    }
+
     try {
         await assertOrganizationActive(id);
         await assertMembership(id, guard.user.id);
 
-        const summary = await getOrganizationWorkSummary(id);
+        const summary = await getOrganizationWorkSummary(id, today);
 
         return NextResponse.json({
             success: true,

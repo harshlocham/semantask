@@ -20,6 +20,7 @@ import {
     taskPanelElementId,
 } from "@/lib/deep-link-highlight";
 import { cn } from "@/lib/utils/utils";
+import { formatDueDay } from "@/lib/due-date";
 
 interface TaskPanelProps {
     conversationId: string;
@@ -53,10 +54,7 @@ interface TaskInlineCardProps {
 }
 
 function formatDueDate(value: string | null) {
-    if (!value) return "No due date";
-    const parsed = new Date(value);
-    if (Number.isNaN(parsed.getTime())) return "No due date";
-    return parsed.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
+    return formatDueDay(value, { weekday: "short", month: "short", day: "numeric" }, "No due date");
 }
 
 function getProgressValue(steps: ExecutionStep[]) {

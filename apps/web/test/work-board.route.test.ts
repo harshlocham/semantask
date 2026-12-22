@@ -100,6 +100,19 @@ describe("GET /api/work-board", () => {
         expect(listWorkBoard).not.toHaveBeenCalled();
     });
 
+    it("passes the viewer's date through and refuses a bad one", async () => {
+        (listWorkBoard as jest.Mock).mockResolvedValue({ items: [], pagination: {} });
+        const url = "http://localhost/api/work-board?organizationId=507f1f77bcf86cd799439015&due=overdue";
+
+        expect((await GET(new Request(`${url}&today=2026-02-31`))).status).toBe(400);
+        expect(listWorkBoard).not.toHaveBeenCalled();
+
+        expect((await GET(new Request(`${url}&today=2026-12-22`))).status).toBe(200);
+        expect(listWorkBoard).toHaveBeenCalledWith(
+            expect.objectContaining({ due: "overdue", today: "2026-12-22" })
+        );
+    });
+
     it("returns the list contract", async () => {
         (listWorkBoard as jest.Mock).mockResolvedValue({
             items: [task],

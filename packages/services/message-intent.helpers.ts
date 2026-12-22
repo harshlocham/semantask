@@ -78,6 +78,7 @@ function addUtcDays(date: Date, days: number): Date {
 
 /**
  * Deterministic due-date heuristics (no NLP).
+ * `now` is read as a UTC day, so pass midnight UTC of the sender's date.
  * Supports: today/tonight, tomorrow, weekday, in N days, YYYY-MM-DD, MM/DD.
  */
 export function parseDueAtCandidate(content: string, now = new Date()): Date | null {

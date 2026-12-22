@@ -14,6 +14,8 @@ export type WorkBoardListParams = {
     boardStatus?: BoardStatus | "";
     priority?: string;
     due?: "all" | "overdue" | "none";
+    /** Set only with `due: "overdue"`, the one filter that depends on it. */
+    today?: string;
     page: number;
     limit: number;
 };
@@ -52,6 +54,7 @@ export const queryKeys = {
                 params.boardStatus || null,
                 params.priority || null,
                 params.due && params.due !== "all" ? params.due : null,
+                params.today ?? null,
                 params.page,
                 params.limit,
             ] as const,
@@ -76,7 +79,7 @@ export const queryKeys = {
     },
     workSummary: {
         all: ["workSummary"] as const,
-        detail: (organizationId: string | null) =>
-            ["workSummary", "detail", organizationId] as const,
+        detail: (organizationId: string | null, today: string) =>
+            ["workSummary", "detail", organizationId, today] as const,
     },
 };

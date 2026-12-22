@@ -21,6 +21,7 @@ import {
 import { boardTaskHref, taskHref } from "@/lib/work-links";
 import { reviewSuggestionHref } from "@/lib/work-suggestions/map";
 import { cn } from "@/lib/utils/utils";
+import { formatDueDay } from "@/lib/due-date";
 
 const BOARD_LABELS: Record<string, string> = {
     todo: "Todo",
@@ -35,10 +36,8 @@ function formatTimestamp(iso: string) {
 }
 
 function formatDue(iso: string | null) {
-    if (!iso) return "No due date";
-    const value = new Date(iso);
-    if (Number.isNaN(value.getTime())) return "No due date";
-    return `Due ${value.toLocaleDateString(undefined, { month: "short", day: "numeric" })}`;
+    const day = formatDueDay(iso, { month: "short", day: "numeric" }, "");
+    return day ? `Due ${day}` : "No due date";
 }
 
 function MetricTile({

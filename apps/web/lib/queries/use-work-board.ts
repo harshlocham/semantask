@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { BoardStatus, TaskRecord } from "@semantask/types";
+import { localCalendarDate, type BoardStatus, type TaskRecord } from "@semantask/types";
 import {
     listWorkBoard,
     patchTaskApi,
@@ -35,6 +35,7 @@ export function useWorkBoardList(params: {
         boardStatus: params.boardStatus ?? "",
         priority: params.priority || undefined,
         due: params.due && params.due !== "all" ? params.due : undefined,
+        today: params.due === "overdue" ? localCalendarDate() : undefined,
         page: params.page,
         limit,
     };
@@ -52,6 +53,7 @@ export function useWorkBoardList(params: {
                 due: listParams.due === "overdue" || listParams.due === "none"
                     ? listParams.due
                     : undefined,
+                today: listParams.today,
                 page: listParams.page,
                 limit: listParams.limit,
             }),

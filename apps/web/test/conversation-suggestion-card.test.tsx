@@ -132,6 +132,8 @@ describe("ConversationSuggestionCard", () => {
         expect(screen.getByLabelText("Owner")).toHaveValue("user-1");
         expect(screen.getByRole("option", { name: "Bob (me)" })).toBeInTheDocument();
         expect(screen.getByLabelText("Priority")).toHaveValue("high");
+        // The same day in every time zone.
+        expect(screen.getByLabelText("Due date")).toHaveValue("2026-09-30");
 
         fireEvent.click(screen.getByRole("button", { name: "Create task" }));
 
@@ -149,13 +151,13 @@ describe("ConversationSuggestionCard", () => {
         expect(useTaskStore.getState().tasksById["task-1"]).toMatchObject({ version: 1 });
     });
 
-    it("sends the corrected fields, and the due date runs to the end of that day", async () => {
+    it("sends the corrected fields, and the due date as a calendar day", async () => {
         acceptWorkSuggestionApi.mockResolvedValue({
             suggestion: buildSuggestion({ status: "converted", convertedTaskId: "task-1" }),
             task: buildTask({
                 title: "Send the Q4 update",
                 assignees: ["user-2"],
-                dueAt: new Date(2026, 11, 31, 23, 59, 59).toISOString(),
+                dueAt: "2026-12-31T00:00:00.000Z",
                 priority: "low",
             }),
         });
@@ -172,7 +174,7 @@ describe("ConversationSuggestionCard", () => {
             expect(acceptWorkSuggestionApi).toHaveBeenCalledWith("sug-1", {
                 title: "Send the Q4 update",
                 assignees: ["user-2"],
-                dueAt: new Date(2026, 11, 31, 23, 59, 59).toISOString(),
+                dueAt: "2026-12-31T00:00:00.000Z",
                 priority: "low",
             });
         });

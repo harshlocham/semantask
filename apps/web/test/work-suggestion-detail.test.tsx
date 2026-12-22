@@ -129,6 +129,28 @@ describe("WorkSuggestionDetailView", () => {
         expect(screen.getByTestId("suggestion-dismiss")).toBeInTheDocument();
     });
 
+    it("shows and submits the due date as a calendar day", () => {
+        const onAccept = jest.fn();
+        const suggestion = buildSuggestion();
+        render(
+            <WorkSuggestionDetailView
+                loading={false}
+                errorStatus={null}
+                errorMessage={null}
+                suggestion={{
+                    ...suggestion,
+                    candidates: { ...suggestion.candidates, dueAtCandidate: "2026-09-30T00:00:00.000Z" },
+                }}
+                onAccept={onAccept}
+            />
+        );
+        expect(screen.getByText("Sep 30, 2026")).toBeInTheDocument();
+
+        fireEvent.change(screen.getByLabelText("Due date"), { target: { value: "2026-12-31" } });
+        fireEvent.click(screen.getByTestId("suggestion-accept"));
+        expect(onAccept).toHaveBeenCalledWith({ assignees: [], dueAt: "2026-12-31T00:00:00.000Z" });
+    });
+
     it("shows assign controls for converted suggestions", () => {
         render(
             <WorkSuggestionDetailView

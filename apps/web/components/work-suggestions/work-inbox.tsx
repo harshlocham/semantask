@@ -53,6 +53,7 @@ import {
     conversationFilterErrorMessage,
     useConversationIdFilter,
 } from "@/hooks/useConversationIdFilter";
+import { formatDueDay } from "@/lib/due-date";
 
 const STATUS_OPTIONS: Array<{ value: "" | WorkSuggestionStatus; label: string }> = [
     { value: "proposed", label: "Needs review" },
@@ -86,9 +87,7 @@ function formatTimestamp(iso: string) {
 }
 
 function formatDay(iso: string) {
-    const value = new Date(iso);
-    if (Number.isNaN(value.getTime())) return "-";
-    return value.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+    return formatDueDay(iso, { month: "short", day: "numeric" }, "-");
 }
 
 function summarize(text: string, max = 140) {

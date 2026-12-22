@@ -3,6 +3,7 @@ import { connectToDatabase } from "@semantask/db";
 import TaskModel from "@semantask/db/models/Task";
 import {
     isBoardStatus,
+    overdueCutoff,
     type BoardStatus,
     type TaskPriority,
     type TaskRecord,
@@ -20,6 +21,8 @@ export type ListWorkBoardInput = {
     boardStatus?: BoardStatus;
     priority?: TaskPriority;
     due?: "overdue" | "none";
+    /** The viewer's date (`YYYY-MM-DD`), which decides what is overdue. */
+    today?: string;
     page?: number;
     limit?: number;
 };
@@ -127,7 +130,7 @@ export async function listWorkBoard(input: ListWorkBoardInput): Promise<WorkBoar
         clauses.push({ $or: [{ dueAt: null }, { dueAt: { $exists: false } }] });
     }
     if (input.due === "overdue") {
-        clauses.push({ dueAt: { $ne: null, $lt: new Date() } });
+        clauses.push({ dueAt: { $ne: null, $lt: overdueCutoff(input.today) } });
     }
     const query = clauses.length === 1 ? clauses[0] : { $and: clauses };
 

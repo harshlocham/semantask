@@ -131,6 +131,18 @@ describe("getOrganizationWorkSummary", () => {
         expect(countDocuments).toHaveBeenCalledTimes(6);
     });
 
+    it("counts work as overdue only after the viewer's due day", async () => {
+        await getOrganizationWorkSummary(organizationId, "2026-12-22");
+
+        const cutoffs = [...countDocuments.mock.calls, ...find.mock.calls]
+            .map(([filter]) => filter.dueAt?.$lt)
+            .filter(Boolean);
+        expect(cutoffs).toEqual([
+            new Date("2026-12-22T00:00:00.000Z"),
+            new Date("2026-12-22T00:00:00.000Z"),
+        ]);
+    });
+
     it("computes aging approvals and high-risk pending subsets", async () => {
         const now = Date.now();
         const fresh = new Date(now - 60 * 60 * 1000);
