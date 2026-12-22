@@ -109,6 +109,24 @@ describe("proposeExecutionFromSuggestion", () => {
         );
     });
 
+    it("drafts from the task title, which the reviewer may have corrected", async () => {
+        createTaskAction.mockResolvedValue({ _id: actionId, executionState: "approval_pending" });
+
+        await proposeExecutionFromSuggestion({
+            task: { ...task, title: "Send welcome email to Priya" } as ITask,
+            suggestion,
+            actorUserId,
+        });
+
+        expect(createTaskAction).toHaveBeenCalledWith(
+            expect.objectContaining({
+                executionState: "approval_pending",
+                parameters: expect.objectContaining({ subject: "Send welcome email to Priya" }),
+                summary: "Proposed send email for “Send welcome email to Priya”.",
+            })
+        );
+    });
+
     it("reuses the existing proposal on duplicate key without re-notifying", async () => {
         const existing = { _id: new Types.ObjectId(), executionState: "approval_pending" };
         createTaskAction.mockRejectedValue({ code: 11000 });

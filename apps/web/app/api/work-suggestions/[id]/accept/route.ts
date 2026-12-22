@@ -14,6 +14,7 @@ import { workSuggestionMutationErrorResponse } from "../mutation-helpers";
 type RouteContext = { params: Promise<{ id: string }> };
 
 const acceptBodySchema = z.object({
+    title: z.string().trim().min(3).max(200).optional(),
     assignees: z.array(z.string().min(1)).max(32).optional(),
     dueAt: z.union([z.string().datetime(), z.null()]).optional(),
     priority: z.enum(["low", "medium", "high", "urgent"]).optional(),
@@ -52,6 +53,7 @@ export async function POST(req: Request, context: RouteContext) {
         const result = await acceptWorkSuggestion({
             suggestionId: id,
             actorUserId: guard.user.id,
+            title: body.title,
             assignees: body.assignees,
             dueAt: body.dueAt,
             priority: body.priority,

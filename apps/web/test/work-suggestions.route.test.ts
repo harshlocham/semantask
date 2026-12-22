@@ -366,6 +366,7 @@ describe("POST /api/work-suggestions/[id]/accept", () => {
         expect(acceptWorkSuggestion).toHaveBeenCalledWith({
             suggestionId: suggestion._id,
             actorUserId: user.id,
+            title: undefined,
             assignees: undefined,
             dueAt: undefined,
             priority: "high",
@@ -374,6 +375,27 @@ describe("POST /api/work-suggestions/[id]/accept", () => {
             success: true,
             data: { suggestion: converted, task },
         });
+    });
+
+    it("passes a trimmed title through and refuses one that is too short or too long", async () => {
+        (acceptWorkSuggestion as jest.Mock).mockResolvedValue({ suggestion, task });
+        const accept = (title: string) =>
+            acceptPOST(
+                new Request("http://localhost/api/work-suggestions/507f1f77bcf86cd799439012/accept", {
+                    method: "POST",
+                    body: JSON.stringify({ title }),
+                }),
+                { params: Promise.resolve({ id: suggestion._id }) }
+            );
+
+        expect((await accept("  a ")).status).toBe(400);
+        expect((await accept("a".repeat(201))).status).toBe(400);
+        expect(acceptWorkSuggestion).not.toHaveBeenCalled();
+
+        expect((await accept("  Send the Q4 update ")).status).toBe(200);
+        expect(acceptWorkSuggestion).toHaveBeenCalledWith(
+            expect.objectContaining({ title: "Send the Q4 update" })
+        );
     });
 });
 

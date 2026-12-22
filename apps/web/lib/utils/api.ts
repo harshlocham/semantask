@@ -766,6 +766,7 @@ export type AcceptWorkSuggestionResponse = {
 export async function acceptWorkSuggestionApi(
     id: string,
     input?: {
+        title?: string;
         assignees?: string[];
         dueAt?: string | null;
         priority?: TaskPriority;
