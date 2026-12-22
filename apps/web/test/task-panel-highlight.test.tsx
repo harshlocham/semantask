@@ -3,7 +3,7 @@
  */
 import React from "react";
 import { beforeEach, describe, expect, it, jest } from "@jest/globals";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { TaskRecord } from "@semantask/types";
 
 const mockTaskSearch = { value: "task=task-1" };
@@ -100,7 +100,10 @@ describe("TaskPanel deep links", () => {
         authenticatedFetch.mockReset();
         mockTaskSearch.value = "task=task-1";
         executionView.value = { ...defaultExecutionView, steps: [] };
-        authenticatedFetch.mockImplementation(async (url: unknown) => {
+        authenticatedFetch.mockImplementation(async (url: unknown, init?: unknown) => {
+            if (url === "/api/tasks" && (init as RequestInit | undefined)?.method === "POST") {
+                return { ok: true, json: async () => buildTask({ title: "Follow up", source: "manual" }) };
+            }
             if (String(url).includes("execution-events")) {
                 return { ok: true, json: async () => ({ events: [] }) };
             }
@@ -154,6 +157,39 @@ describe("TaskPanel deep links", () => {
         expect(screen.queryByText(/forn-6a67c4277d19/)).not.toBeInTheDocument();
         expect(screen.queryByTestId("task-panel-allow-ai-tools")).not.toBeInTheDocument();
         expect(screen.getByTestId("task-panel-failure")).toHaveTextContent("Policy blocked tools.");
+    });
+
+    it("creates a task from Enter in the title input", async () => {
+        render(React.createElement(TaskPanel, { conversationId: "conv-1" }));
+        await screen.findByTestId("task-panel-card");
+        const title = screen.getByRole("textbox", { name: "Task title" });
+        fireEvent.change(title, { target: { value: "  Follow up  " } });
+        const description = screen.getByRole("textbox", { name: "Task description" });
+        fireEvent.change(description, { target: { value: "  Send a recap  " } });
+        fireEvent.keyDown(title, { key: "Enter" });
+        fireEvent.keyDown(title, { key: "Enter" });
+
+        expect(authenticatedFetch.mock.calls.filter(([url]) => url === "/api/tasks")).toHaveLength(1);
+        expect(authenticatedFetch).toHaveBeenCalledWith("/api/tasks", {
+            method: "POST",
+            body: JSON.stringify({ conversationId: "conv-1", title: "Follow up", description: "Send a recap" }),
+        });
+        await waitFor(() => expect(title).toHaveValue(""));
+    });
+
+    it("ignores invalid titles, modified or composing Enter, and Enter in the description", async () => {
+        render(React.createElement(TaskPanel, { conversationId: "conv-1" }));
+        await screen.findByTestId("task-panel-card");
+        const title = screen.getByRole("textbox", { name: "Task title" });
+        fireEvent.change(title, { target: { value: " hi " } });
+        fireEvent.keyDown(title, { key: "Enter" });
+        fireEvent.change(title, { target: { value: "Follow up" } });
+        fireEvent.keyDown(title, { key: "Enter", shiftKey: true });
+        fireEvent.keyDown(title, { key: "Enter", isComposing: true });
+        fireEvent.keyDown(title, { key: "Enter", repeat: true });
+        fireEvent.keyDown(screen.getByRole("textbox", { name: "Task description" }), { key: "Enter" });
+
+        expect(authenticatedFetch).not.toHaveBeenCalledWith("/api/tasks", expect.objectContaining({ method: "POST" }));
     });
 
     it("opens below the desktop breakpoint when the work control asks for the drawer", async () => {
