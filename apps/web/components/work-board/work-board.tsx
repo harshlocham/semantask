@@ -28,6 +28,7 @@ import {
     conversationFilterErrorMessage,
     useConversationIdFilter,
 } from "@/hooks/useConversationIdFilter";
+import { formatDueDay } from "@/lib/due-date";
 
 const COLUMN_LABELS: Record<BoardStatus, string> = {
     todo: "Todo",
@@ -48,10 +49,7 @@ function runStateLabel(status: string) {
 }
 
 function formatDue(iso: string | null) {
-    if (!iso) return "No due date";
-    const value = new Date(iso);
-    if (Number.isNaN(value.getTime())) return "No due date";
-    return value.toLocaleDateString();
+    return formatDueDay(iso, undefined, "No due date");
 }
 
 function groupByBoardStatus(items: TaskRecord[]): Record<BoardStatus, TaskRecord[]> {

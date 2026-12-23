@@ -6,6 +6,7 @@ import { useNetworkStatus } from "./useNetworkStatus";
 import { socket } from "@/lib/socket/socketClient";
 import useChatStore from "@/store/chat-store"; // adjust import path
 import toast from "react-hot-toast";
+import { localCalendarDate } from "@semantask/types";
 import { authenticatedFetch } from "@/lib/utils/api";
 
 export function useOfflineMessageSync() {
@@ -62,6 +63,9 @@ export function useOfflineMessageSync() {
                                     content: msg.content,
                                     conversationId: msg.conversationId,
                                     senderId: msg.senderId,
+                                    // The day it was written. Messages queued before `sentOn`
+                                    // was stored fall back to this device's current time zone.
+                                    sentOn: msg.sentOn ?? localCalendarDate(new Date(msg.createdAt)),
                                 }),
                             });
 

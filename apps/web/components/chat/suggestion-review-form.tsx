@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
-import type { ClientUser, TaskPriority, WorkSuggestionRecord } from "@semantask/types";
+import { dueAtFromCalendarDate, type ClientUser, type TaskPriority, type WorkSuggestionRecord } from "@semantask/types";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -19,21 +19,6 @@ export type SuggestionReviewValues = {
     priority: TaskPriority;
 };
 
-/** The viewer's calendar day, as `<input type="date">` expects it. */
-function toDateInput(iso: string | null | undefined): string {
-    if (!iso) return "";
-    const value = new Date(iso);
-    if (Number.isNaN(value.getTime())) return "";
-    const month = String(value.getMonth() + 1).padStart(2, "0");
-    const day = String(value.getDate()).padStart(2, "0");
-    return `${value.getFullYear()}-${month}-${day}`;
-}
-
-/** End of the chosen day, so the task is not overdue until that day is over. */
-function endOfLocalDay(date: string): string {
-    return new Date(`${date}T23:59:59`).toISOString();
-}
-
 export function SuggestionReviewForm({
     suggestion,
     participants,
@@ -50,7 +35,7 @@ export function SuggestionReviewForm({
     onCancel: () => void;
 }) {
     const suggestedOwner = suggestion.candidates.assigneeCandidates?.[0] ?? "";
-    const suggestedDate = toDateInput(suggestion.candidates.dueAtCandidate);
+    const suggestedDate = suggestion.candidates.dueAtCandidate?.slice(0, 10) ?? "";
 
     const [title, setTitle] = useState(suggestion.title);
     const [ownerId, setOwnerId] = useState(suggestedOwner);
@@ -71,8 +56,7 @@ export function SuggestionReviewForm({
             ...(trimmedTitle !== suggestion.title ? { title: trimmedTitle } : {}),
             // Always explicit: leaving it out would fall back to the AI's guess.
             assignees: ownerId ? [ownerId] : [],
-            // An untouched date keeps the exact time the suggestion carries.
-            ...(dueDate !== suggestedDate ? { dueAt: dueDate ? endOfLocalDay(dueDate) : null } : {}),
+            ...(dueDate !== suggestedDate ? { dueAt: dueDate ? dueAtFromCalendarDate(dueDate) : null } : {}),
             priority,
         });
     }

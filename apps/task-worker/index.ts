@@ -221,6 +221,7 @@ type MessageCreatedPayload = {
     senderId: string;
     content: string;
     messageType: string;
+    sentOn?: unknown;
 };
 
 type TaskExecutionRequestedPayload = {
@@ -1518,6 +1519,7 @@ async function processOneEvent(event: {
                 senderId: event.payload.senderId,
                 content: event.payload.content,
                 messageType: event.payload.messageType,
+                sentOn: typeof event.payload.sentOn === "string" ? event.payload.sentOn : undefined,
             });
 
             if (intelligence) {

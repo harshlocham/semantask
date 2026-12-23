@@ -15,7 +15,7 @@ import { useNetworkStatus } from '@/lib/hooks/useNetworkStatus';
 import { useRateLimitHandler } from "@/lib/hooks/useRateLimitHandler";
 import useSocketStore from "@/store/useSocketStore";
 import { UIMessage } from "@semantask/types";
-import { SocketEvents } from "@semantask/types";
+import { localCalendarDate, SocketEvents } from "@semantask/types";
 import { useUser } from "@/context/UserContext";
 
 // 🧠 Small debounce util
@@ -162,6 +162,7 @@ const MessageInput = () => {
                 content: tempMessage.content,
                 messageType: tempMessage.messageType,
                 createdAt: tempMessage.createdAt,
+                sentOn: localCalendarDate(new Date(tempMessage.createdAt)),
                 status: "queued",
             });
             toast("Message queued. Will send when online.");
@@ -175,6 +176,7 @@ const MessageInput = () => {
                 body: JSON.stringify({
                     content: tempMessage.content,
                     conversationId: sel,
+                    sentOn: localCalendarDate(new Date(tempMessage.createdAt)),
                     ...(replyToId ? { replyTo: replyToId } : {}),
                 }),
             });

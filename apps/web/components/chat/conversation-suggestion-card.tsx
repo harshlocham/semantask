@@ -26,16 +26,10 @@ import {
     suggestionOutcome,
     suggestionToolLabel,
 } from "@/lib/work-suggestions/trust";
+import { formatDueDay } from "@/lib/due-date";
 
 function formatDue(iso: string | null | undefined) {
-    if (!iso) return "Not suggested";
-    const value = new Date(iso);
-    if (Number.isNaN(value.getTime())) return "Not suggested";
-    return value.toLocaleDateString(undefined, {
-        weekday: "short",
-        month: "short",
-        day: "numeric",
-    });
+    return formatDueDay(iso, { weekday: "short", month: "short", day: "numeric" }, "Not suggested");
 }
 
 /**

@@ -18,6 +18,7 @@ import {
     requestTaskExecutionApi,
 } from "@/lib/utils/api";
 import { cn } from "@/lib/utils/utils";
+import { formatDueDay } from "@/lib/due-date";
 
 const BOARD_ORDER = ["todo", "doing", "done"] as const;
 
@@ -62,10 +63,7 @@ function formatTimestamp(iso: string | null | undefined) {
 }
 
 function formatDue(iso: string | null | undefined) {
-    if (!iso) return "No due date";
-    const value = new Date(iso);
-    if (Number.isNaN(value.getTime())) return "No due date";
-    return value.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric", year: "numeric" });
+    return formatDueDay(iso, { weekday: "short", month: "short", day: "numeric", year: "numeric" }, "No due date");
 }
 
 function actionLabel(action: TaskActionRecord): string {

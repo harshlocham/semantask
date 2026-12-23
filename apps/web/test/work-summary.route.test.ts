@@ -121,15 +121,24 @@ describe("GET /api/organizations/[id]/work-summary", () => {
         expect(getOrganizationWorkSummary).not.toHaveBeenCalled();
     });
 
+    it("refuses a bad viewer date", async () => {
+        const response = await GET(
+            new Request("http://localhost/api/organizations/x/work-summary?today=tomorrow"),
+            { params: Promise.resolve({ id: organizationId }) }
+        );
+        expect(response.status).toBe(400);
+        expect(getOrganizationWorkSummary).not.toHaveBeenCalled();
+    });
+
     it("returns the summary for any org member", async () => {
-        const response = await GET(new Request("http://localhost/api/organizations/x/work-summary"), {
+        const response = await GET(new Request("http://localhost/api/organizations/x/work-summary?today=2026-12-22"), {
             params: Promise.resolve({ id: organizationId }),
         });
         const body = await response.json();
 
         expect(response.status).toBe(200);
         expect(assertMembership).toHaveBeenCalledWith(organizationId, user.id);
-        expect(getOrganizationWorkSummary).toHaveBeenCalledWith(organizationId);
+        expect(getOrganizationWorkSummary).toHaveBeenCalledWith(organizationId, "2026-12-22");
         expect(body.data.openWork.counts.todo).toBe(1);
     });
 });

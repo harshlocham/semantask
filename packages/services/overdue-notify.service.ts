@@ -1,4 +1,5 @@
 import mongoose from "mongoose";
+import { overdueCutoff } from "@semantask/types";
 import { connectToDatabase } from "@semantask/db";
 import TaskModel from "@semantask/db/models/Task";
 import { boardStatusQuery, isValidObjectId } from "./work-board.service";
@@ -25,7 +26,8 @@ export async function notifyOverdueTasks(options?: {
 
     const filter: Record<string, unknown> = {
         $or: openBoardStatusOrClause(),
-        dueAt: { $ne: null, $lt: now },
+        // No viewer here, so wait until the due day has ended everywhere.
+        dueAt: { $ne: null, $lt: overdueCutoff(null, now) },
         assignees: { $exists: true, $ne: [] },
     };
     if (options?.organizationId) {
@@ -51,14 +53,15 @@ export async function notifyOverdueTasks(options?: {
 
     let notified = 0;
     for (const task of tasks) {
+        const dueDay = new Date(task.dueAt).toLocaleDateString("en-US", { dateStyle: "medium", timeZone: "UTC" });
         for (const assignee of task.assignees ?? []) {
             const userId = assignee.toString();
             await notifyUser({
                 userId,
                 kind: "task_overdue",
                 subject: `Overdue: ${task.title}`,
-                text: `Task "${task.title}" is overdue (due ${new Date(task.dueAt).toLocaleDateString()}).`,
-                html: `<p>Task <b>${escapeHtml(task.title)}</b> is overdue (due ${new Date(task.dueAt).toLocaleDateString()}).</p>`,
+                text: `Task "${task.title}" is overdue (due ${dueDay}).`,
+                html: `<p>Task <b>${escapeHtml(task.title)}</b> is overdue (due ${dueDay}).</p>`,
                 dedupeKey: `overdue:${task._id.toString()}:${dayKey}`,
                 conversationId: task.conversationId.toString(),
                 entityId: task._id.toString(),

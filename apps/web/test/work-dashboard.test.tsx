@@ -124,7 +124,10 @@ describe("WorkDashboardView", () => {
         renderWithQuery(<WorkDashboardView boardEnabled />);
 
         await waitFor(() => {
-            expect(getOrganizationWorkSummary).toHaveBeenCalledWith("507f1f77bcf86cd799439015");
+            expect(getOrganizationWorkSummary).toHaveBeenCalledWith(
+                "507f1f77bcf86cd799439015",
+                expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/)
+            );
         });
 
         expect(await screen.findByTestId("work-dashboard")).toBeInTheDocument();

@@ -14,7 +14,7 @@ import {
     organizationApiErrorStatus,
     ValidationError,
 } from "@semantask/services/organization-errors";
-import { isBoardStatus, type TaskPriority } from "@semantask/types";
+import { isBoardStatus, isCalendarDate, type TaskPriority } from "@semantask/types";
 
 const TASK_PRIORITIES = new Set<TaskPriority>(["low", "medium", "high", "urgent"]);
 
@@ -47,6 +47,7 @@ export async function GET(req: Request) {
     const boardStatusParam = url.searchParams.get("boardStatus");
     const priorityParam = url.searchParams.get("priority")?.trim() || null;
     const dueParam = url.searchParams.get("due")?.trim() || null;
+    const todayParam = url.searchParams.get("today")?.trim() || undefined;
     const page = parsePositiveInt(url.searchParams.get("page"), 1);
     const limit = parsePositiveInt(url.searchParams.get("limit"), 20);
 
@@ -78,6 +79,13 @@ export async function GET(req: Request) {
         );
     }
 
+    if (todayParam && !isCalendarDate(todayParam)) {
+        return NextResponse.json(
+            { success: false, error: "Invalid today" },
+            { status: 400 }
+        );
+    }
+
     try {
         if (conversationId) {
             const access = await requireConversationAccess(conversationId, guard.user);
@@ -97,6 +105,7 @@ export async function GET(req: Request) {
             boardStatus: isBoardStatus(boardStatusParam) ? boardStatusParam : undefined,
             priority: isTaskPriority(priorityParam) ? priorityParam : undefined,
             due: dueParam === "overdue" || dueParam === "none" ? dueParam : undefined,
+            today: todayParam,
             page,
             limit,
         });

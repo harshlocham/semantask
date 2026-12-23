@@ -304,6 +304,13 @@ describe("processMessageTaskIntelligence suggest-only ingress", () => {
         expect(result?.semanticPayload.linkedTaskIds).toEqual([]);
     });
 
+    it("reads \"today\" as the sender's date, not the day the worker runs", async () => {
+        await processMessageTaskIntelligence({ ...actionableInput, sentOn: "2026-08-07" });
+        expect(upsertMessageIntent).toHaveBeenLastCalledWith(
+            expect.objectContaining({ now: new Date("2026-08-07T00:00:00.000Z") })
+        );
+    });
+
     it("duplicate delivery / retry is idempotent for suggestions and keeps zero execution", async () => {
         shouldBlockExecutionEnqueue.mockReturnValue(true);
         createWorkSuggestion

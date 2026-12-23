@@ -1,4 +1,4 @@
-import type { MessageSemanticType, TaskPriority } from "@semantask/types";
+import { toDueDay, type MessageSemanticType, type TaskPriority } from "@semantask/types";
 
 export type MessageIntentType =
     | "request"
@@ -66,10 +66,6 @@ function normalizeContent(content: string): string {
     return content.trim().replace(/\s+/g, " ");
 }
 
-function startOfUtcDay(date: Date): Date {
-    return new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
-}
-
 function addUtcDays(date: Date, days: number): Date {
     const next = new Date(date.getTime());
     next.setUTCDate(next.getUTCDate() + days);
@@ -78,12 +74,13 @@ function addUtcDays(date: Date, days: number): Date {
 
 /**
  * Deterministic due-date heuristics (no NLP).
+ * `now` is read as a UTC day, so pass midnight UTC of the sender's date.
  * Supports: today/tonight, tomorrow, weekday, in N days, YYYY-MM-DD, MM/DD.
  */
 export function parseDueAtCandidate(content: string, now = new Date()): Date | null {
     const normalized = normalizeContent(content);
     const lower = normalized.toLowerCase();
-    const today = startOfUtcDay(now);
+    const today = toDueDay(now);
 
     if (/\b(today|tonight)\b/i.test(lower)) {
         return today;

@@ -13,6 +13,7 @@ jest.mock("@semantask/db/models/Task", () => ({
     default: {
         countDocuments: jest.fn(),
         find: jest.fn(),
+        aggregate: jest.fn(async () => []),
     },
 }));
 
@@ -25,6 +26,7 @@ jest.mock("../user-ref.service", () => ({
     userRefOrFallback: (userId: string) => ({ id: userId, username: "Unknown user" }),
 }));
 
+import TaskModel from "@semantask/db/models/Task";
 import { boardStatusQuery, listWorkBoard } from "../work-board.service";
 import { ValidationError } from "../organization-errors";
 import { normalizeTask } from "../normalizers/task.normalizer";
@@ -74,6 +76,16 @@ describe("boardStatusQuery", () => {
 describe("listWorkBoard", () => {
     it("requires conversation or organization scope", async () => {
         await expect(listWorkBoard({})).rejects.toBeInstanceOf(ValidationError);
+    });
+
+    it("filters overdue by the viewer's date", async () => {
+        (TaskModel.countDocuments as jest.Mock).mockResolvedValue(0);
+        await listWorkBoard({ organizationId: "507f1f77bcf86cd799439011", due: "overdue", today: "2026-12-22" });
+        expect(TaskModel.countDocuments).toHaveBeenCalledWith({
+            $and: expect.arrayContaining([
+                { dueAt: { $ne: null, $lt: new Date("2026-12-22T00:00:00.000Z") } },
+            ]),
+        });
     });
 });
 

@@ -1,3 +1,4 @@
+import { toDueDay } from "@semantask/types";
 import { Types } from "mongoose";
 import { createHash } from "node:crypto";
 import { connectToDatabase } from "@semantask/db";
@@ -144,7 +145,7 @@ export async function createTask(input: CreateTaskInput): Promise<ITask> {
         boardStatus: input.boardStatus ?? "todo",
         priority: input.priority ?? "medium",
         assignees: input.assignees.map(toObjectId),
-        dueAt: input.dueAt ?? null,
+        dueAt: input.dueAt ? toDueDay(input.dueAt) : null,
         createdBy: toObjectId(input.createdBy),
         source: input.source,
         sourceMessageIds: input.sourceMessageIds.map(toObjectId),
@@ -200,7 +201,7 @@ export async function upsertTaskByDedupeKey(input: CreateTaskInput): Promise<ITa
                 boardStatus: input.boardStatus ?? "todo",
                 priority: input.priority ?? "medium",
                 assignees: input.assignees.map(toObjectId),
-                dueAt: input.dueAt ?? null,
+                dueAt: input.dueAt ? toDueDay(input.dueAt) : null,
                 createdBy: toObjectId(input.createdBy),
                 source: input.source,
                 sourceMessageIds: input.sourceMessageIds.map(toObjectId),
@@ -258,7 +259,7 @@ export async function updateTask(update: UpdateTaskInput): Promise<ITask | null>
             ...(update.boardStatus !== undefined ? { boardStatus: update.boardStatus } : {}),
             ...(update.priority !== undefined ? { priority: update.priority } : {}),
             ...(update.assignees !== undefined ? { assignees: update.assignees.map(toObjectId) } : {}),
-            ...(update.dueAt !== undefined ? { dueAt: update.dueAt } : {}),
+            ...(update.dueAt !== undefined ? { dueAt: update.dueAt ? toDueDay(update.dueAt) : null } : {}),
             ...(update.tags !== undefined ? { tags: update.tags } : {}),
             ...(update.parentTaskId !== undefined
                 ? { parentTaskId: update.parentTaskId ? toObjectId(update.parentTaskId) : null }

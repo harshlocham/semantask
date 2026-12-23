@@ -1,4 +1,6 @@
 import {
+    dueAtFromCalendarDate,
+    isCalendarDate,
     type MessageSemanticUpdatedPayload,
     type TaskCreatedPayload,
     type TaskLinkedToMessagePayload,
@@ -48,6 +50,8 @@ export interface ProcessMessageTaskIntelligenceInput {
     senderId: string;
     content: string;
     messageType: string;
+    /** The sender's date (`YYYY-MM-DD`) when they wrote the message. */
+    sentOn?: string;
 }
 
 export interface ProcessMessageTaskIntelligenceResult {
@@ -169,7 +173,7 @@ export async function processMessageTaskIntelligence(
     await connectToDatabase();
 
     const existing = await MessageModel.findById(input.messageId).select(
-        "_id conversationId manualOverride semanticProcessedAt aiStatus linkedTaskIds"
+        "_id conversationId manualOverride semanticProcessedAt aiStatus linkedTaskIds createdAt"
     );
 
     if (!existing || existing.manualOverride) {
@@ -219,6 +223,11 @@ export async function processMessageTaskIntelligence(
         };
     }
 
+    // Words like "today" refer to the day it was written, not to when this runs.
+    const writtenOn = isCalendarDate(input.sentOn)
+        ? new Date(dueAtFromCalendarDate(input.sentOn))
+        : existing.createdAt ?? processedAt;
+
     // Throws if the LLM fails. Nothing is written yet, so the outbox event stays retryable.
     const classification = await classifyMessage(input.content);
     const semanticType = classification.semanticType;
@@ -242,6 +251,7 @@ export async function processMessageTaskIntelligence(
             rawSummary: classification.reasoning,
             extractorVersion: AI_VERSION,
             participants: conversationContext.participants,
+            now: writtenOn,
         });
 
         return {
@@ -271,6 +281,7 @@ export async function processMessageTaskIntelligence(
         rawSummary: classification.reasoning,
         extractorVersion: AI_VERSION,
         participants: conversationContext.participants,
+        now: writtenOn,
     });
 
     const preprocessed = preprocessMessage(

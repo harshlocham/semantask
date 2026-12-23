@@ -1,13 +1,14 @@
 import mongoose from "mongoose";
-import type {
-    SuggestionConfidenceSignal,
-    SuggestionExecutionPolicy,
-    SuggestedWorkTool,
-    TaskPriority,
-    TaskRecord,
-    WorkSuggestionCandidates,
-    WorkSuggestionRecord,
-    WorkSuggestionStatus,
+import {
+    toDueDay,
+    type SuggestionConfidenceSignal,
+    type SuggestionExecutionPolicy,
+    type SuggestedWorkTool,
+    type TaskPriority,
+    type TaskRecord,
+    type WorkSuggestionCandidates,
+    type WorkSuggestionRecord,
+    type WorkSuggestionStatus,
 } from "@semantask/types";
 import { connectToDatabase } from "@semantask/db";
 import TaskModel, { type ITask } from "@semantask/db/models/Task";
@@ -162,13 +163,13 @@ function resolveDueAt(
         if (Number.isNaN(parsed.getTime())) {
             throw new ValidationError("Invalid dueAt");
         }
-        return parsed;
+        return toDueDay(parsed);
     }
     if (candidate == null) {
         return null;
     }
     const parsed = candidate instanceof Date ? candidate : new Date(candidate);
-    return Number.isNaN(parsed.getTime()) ? null : parsed;
+    return Number.isNaN(parsed.getTime()) ? null : toDueDay(parsed);
 }
 
 function resolveAssignees(
