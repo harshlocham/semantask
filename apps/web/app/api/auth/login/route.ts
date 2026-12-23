@@ -4,6 +4,7 @@ import { authRateLimitResponse, enforceAuthRateLimit } from "@/lib/utils/rateLim
 import {
     buildAccessTokenCookie,
     buildRefreshTokenCookie,
+    InvalidCredentialsError,
     logAuthEventBestEffort,
     loginUser,
 } from "@semantask/auth";
@@ -108,14 +109,9 @@ export async function POST(req: NextRequest) {
                 outcome: "failure",
                 ipAddress,
                 userAgent,
-                reason: error.message,
+                reason: error instanceof InvalidCredentialsError ? error.reason : error.message,
             });
-            const status =
-                error.message === "Invalid password"
-                    ? 401
-                    : error.message === "Account is not active"
-                        ? 403
-                        : 400;
+            const status = error instanceof InvalidCredentialsError ? 401 : 400;
 
             return NextResponse.json({ success: false, error: error.message }, { status });
         }

@@ -18,7 +18,7 @@ export type { InvalidationReason, TokenInvalidationResult } from "./tokens/inval
 export { createUserSession } from "./session/create-session";
 export { verifySession } from "./session/verify-session";
 
-export { loginUser } from "./services/login.service";
+export { InvalidCredentialsError, loginUser } from "./services/login.service";
 export { registerService } from "./services/register.service";
 export { refreshService } from "./services/refresh.service";
 export { logoutService } from "./services/logout.service";
