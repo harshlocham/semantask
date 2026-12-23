@@ -12,5 +12,9 @@ A failed login no longer reveals whether an account exists or a password was rig
   403 or 400 for some.
 - Each of these failures runs one password comparison, so they take about as
   long as each other.
+- Any other failure, such as a database error, answers 500 `Login failed`
+  instead of the internal error message.
+- The mobile app no longer tries to refresh a stored session when a login is
+  refused.
 - `loginUser` throws `InvalidCredentialsError` for them. Its `reason` keeps the
   cause for the auth audit log.

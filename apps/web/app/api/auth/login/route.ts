@@ -20,7 +20,7 @@ export async function POST(req: NextRequest) {
     const headerDeviceId = req.headers.get("x-device-id") || undefined;
 
     try {
-        const body = await req.json();
+        const body = await req.json().catch(() => null);
         const email = String(body?.email || "").trim();
         const password = String(body?.password || "");
         const bodyDeviceId = String(body?.deviceId || "").trim() || undefined;
@@ -103,26 +103,22 @@ export async function POST(req: NextRequest) {
 
         return response;
     } catch (error) {
-        if (error instanceof Error) {
-            await logAuthEventBestEffort({
-                eventType: "login_failed",
-                outcome: "failure",
-                ipAddress,
-                userAgent,
-                reason: error instanceof InvalidCredentialsError ? error.reason : error.message,
-            });
-            const status = error instanceof InvalidCredentialsError ? 401 : 400;
-
-            return NextResponse.json({ success: false, error: error.message }, { status });
-        }
-
+        const refused = error instanceof InvalidCredentialsError;
         await logAuthEventBestEffort({
             eventType: "login_failed",
             outcome: "failure",
             ipAddress,
             userAgent,
-            reason: "unknown_error",
+            reason: refused
+                ? error.reason
+                : error instanceof Error ? error.message : "unknown_error",
         });
+
+        if (refused) {
+            return NextResponse.json({ success: false, error: error.message }, { status: 401 });
+        }
+
+        console.error("Login error:", error);
         return NextResponse.json({ success: false, error: "Login failed" }, { status: 500 });
     }
 }

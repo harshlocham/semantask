@@ -26,12 +26,12 @@ jest.mock("@semantask/auth", () => ({
 import { InvalidCredentialsError } from "@semantask/auth";
 import { POST } from "../app/api/auth/login/route";
 
-function login() {
+function login(body = JSON.stringify({ email: "person@example.com", password: "some-password" })) {
     return POST(
         new NextRequest("http://localhost/api/auth/login", {
             method: "POST",
             headers: { "content-type": "application/json" },
-            body: JSON.stringify({ email: "person@example.com", password: "some-password" }),
+            body,
         })
     );
 }
@@ -55,5 +55,27 @@ describe("POST /api/auth/login", () => {
         expect(logAuthEventBestEffort).toHaveBeenCalledWith(
             expect.objectContaining({ eventType: "login_failed", outcome: "failure", reason })
         );
+    });
+
+    it("keeps internal errors out of the response", async () => {
+        const consoleError = jest.spyOn(console, "error").mockImplementation(() => undefined);
+        loginUser.mockRejectedValue(new Error("connect ECONNREFUSED db.internal:27017"));
+
+        const res = await login();
+
+        expect(res.status).toBe(500);
+        expect(await res.json()).toEqual({ success: false, error: "Login failed" });
+        expect(logAuthEventBestEffort).toHaveBeenCalledWith(
+            expect.objectContaining({ reason: "connect ECONNREFUSED db.internal:27017" })
+        );
+        consoleError.mockRestore();
+    });
+
+    it("refuses a body that is not JSON", async () => {
+        const res = await login("not json");
+
+        expect(res.status).toBe(400);
+        expect(await res.json()).toEqual({ success: false, error: "Email and password are required" });
+        expect(loginUser).not.toHaveBeenCalled();
     });
 });
