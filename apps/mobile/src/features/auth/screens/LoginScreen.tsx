@@ -72,8 +72,6 @@ export default function LoginScreen({ navigation }: LoginScreenProps) {
 
             if (status === 401) {
                 setErrorMessage("Invalid email or password.");
-            } else if (status === 403) {
-                setErrorMessage("Your account is not active.");
             } else if (typeof serverMessage === "string" && serverMessage.length > 0) {
                 setErrorMessage(serverMessage);
             } else {

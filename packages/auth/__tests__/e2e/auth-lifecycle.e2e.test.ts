@@ -151,7 +151,7 @@ describe("auth lifecycle (e2e integration)", () => {
         // The old password no longer logs in; the new one does.
         await expect(
             loginUser({ email: "flow3@test.dev", password: PASSWORD, ...ctx })
-        ).rejects.toThrow("Invalid password");
+        ).rejects.toThrow("Invalid email or password");
         const reLoggedIn = await loginUser({ email: "flow3@test.dev", password: newPassword, ...ctx });
         expect(reLoggedIn.user._id.toString()).toBe(userId);
     });

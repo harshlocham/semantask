@@ -1,6 +1,8 @@
-import { describe, expect, it } from "vitest";
+import bcrypt from "bcryptjs";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { Types } from "mongoose";
-import { loginUser } from "../../../services/login.service.js";
+import { PASSWORD_HASH_ROUNDS } from "../../../password/hash.js";
+import { InvalidCredentialsError, loginUser } from "../../../services/login.service.js";
 import { verifyAccessToken } from "../../../tokens/verify.js";
 import { verifySession } from "../../../session/verify-session.js";
 import { SessionModel } from "../../../repositories/sessionModel.js";
@@ -17,6 +19,10 @@ function countSessions(userId: string): Promise<number> {
 }
 
 describe("services/login.service (db integration)", () => {
+    afterEach(() => {
+        vi.restoreAllMocks();
+    });
+
     describe("happy path", () => {
         it("returns the user and tokens and persists a verifiable session", async () => {
             const user = await createUser({ plainPassword: PASSWORD });
@@ -83,70 +89,53 @@ describe("services/login.service (db integration)", () => {
     });
 
     describe("failure paths", () => {
-        it("throws when the user does not exist", async () => {
-            await expect(
-                loginUser({ email: "nobody@example.com", password: PASSWORD })
-            ).rejects.toThrow("User not found");
-        });
+        const failures = [
+            ["the user does not exist", null, PASSWORD, "User not found"],
+            [
+                "the account has no password (OAuth-only)",
+                { authProviders: ["google"], googleSub: "google-123" },
+                PASSWORD,
+                "Password login is not enabled for this account",
+            ],
+            ["the password is wrong", { plainPassword: PASSWORD }, "wrong-password", "Invalid password"],
+            [
+                "the account is banned and the password is right",
+                { plainPassword: PASSWORD, status: "banned" },
+                PASSWORD,
+                "Account is not active",
+            ],
+            [
+                "the account is banned and the password is wrong",
+                { plainPassword: PASSWORD, status: "banned" },
+                "wrong-password",
+                "Invalid password",
+            ],
+        ] as const;
 
-        it("throws when the account has no password (OAuth-only)", async () => {
-            const user = await createUser({ authProviders: ["google"], googleSub: "google-123" });
+        it.each(failures)("fails the same way when %s", async (_case, account, password, reason) => {
+            const user = account
+                ? await createUser(account as Parameters<typeof createUser>[0])
+                : null;
+            const compare = vi.spyOn(bcrypt, "compare");
 
-            await expect(
-                loginUser({ email: user.email, password: PASSWORD })
-            ).rejects.toThrow("Password login is not enabled for this account");
-        });
+            const error = await loginUser({
+                email: user?.email ?? "nobody@example.com",
+                password,
+            }).catch((e: unknown) => e);
 
-        it("throws on an incorrect password and persists no session", async () => {
-            const user = await createUser({ plainPassword: PASSWORD });
+            expect(error).toBeInstanceOf(InvalidCredentialsError);
+            expect((error as InvalidCredentialsError).message).toBe("Invalid email or password");
+            // Only the audit log sees why.
+            expect((error as InvalidCredentialsError).reason).toBe(reason);
 
-            await expect(
-                loginUser({ email: user.email, password: "wrong-password" })
-            ).rejects.toThrow("Invalid password");
+            // Each failure costs one comparison at the same strength, so timing
+            // does not tell them apart either.
+            expect(compare).toHaveBeenCalledTimes(1);
+            expect(bcrypt.getRounds(compare.mock.calls[0]![1])).toBe(PASSWORD_HASH_ROUNDS);
 
-            expect(await countSessions(user._id.toString())).toBe(0);
-        });
-
-        it("throws for a non-active account even with the correct password", async () => {
-            const user = await createUser({ plainPassword: PASSWORD, status: "banned" });
-
-            await expect(
-                loginUser({ email: user.email, password: PASSWORD })
-            ).rejects.toThrow("Account is not active");
-
-            // No session is issued for a blocked account.
-            expect(await countSessions(user._id.toString())).toBe(0);
-        });
-    });
-
-    describe("security findings", () => {
-        it("uses distinct messages for missing user vs wrong password (enumeration risk)", async () => {
-            const user = await createUser({ plainPassword: PASSWORD });
-
-            const missingMessage = await loginUser({
-                email: "ghost@example.com",
-                password: PASSWORD,
-            }).catch((e: Error) => e.message);
-
-            const wrongPasswordMessage = await loginUser({
-                email: user.email,
-                password: "wrong-password",
-            }).catch((e: Error) => e.message);
-
-            // Documents that the two cases are distinguishable by an attacker.
-            expect(missingMessage).toBe("User not found");
-            expect(wrongPasswordMessage).toBe("Invalid password");
-            expect(missingMessage).not.toBe(wrongPasswordMessage);
-        });
-
-        it("checks password before account status, leaking password validity for banned accounts", async () => {
-            const user = await createUser({ plainPassword: PASSWORD, status: "banned" });
-
-            // Wrong password on a banned account reports "Invalid password"
-            // (not "Account is not active"), revealing the password was wrong.
-            await expect(
-                loginUser({ email: user.email, password: "wrong-password" })
-            ).rejects.toThrow("Invalid password");
+            if (user) {
+                expect(await countSessions(user._id.toString())).toBe(0);
+            }
         });
     });
 });

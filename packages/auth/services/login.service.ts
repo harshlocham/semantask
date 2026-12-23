@@ -1,7 +1,28 @@
-import { comparePassword } from "../password/compare";
+import { comparePasswordOrPlaceholder } from "../password/compare";
 import { generateAccessToken } from "../tokens/generate";
 import { createUserSession } from "../session/create-session";
 import { User } from "@/models/User";
+
+export type LoginFailureReason =
+    | "User not found"
+    | "Password login is not enabled for this account"
+    | "Invalid password"
+    | "Account is not active";
+
+/**
+ * Every rejected login looks the same to the caller, so it reveals neither that
+ * an account exists nor that a password was right. `reason` is for the audit log
+ * only and must never reach the response.
+ */
+export class InvalidCredentialsError extends Error {
+    readonly reason: LoginFailureReason;
+
+    constructor(reason: LoginFailureReason) {
+        super("Invalid email or password");
+        this.name = "InvalidCredentialsError";
+        this.reason = reason;
+    }
+}
 
 function normalizeEmail(email: string): string {
     return email.trim().toLowerCase();
@@ -21,17 +42,16 @@ export const loginUser = async ({
     ipAddress?: string;
 }) => {
     const user = await User.findOne({ email: normalizeEmail(email) });
-    if (!user) throw new Error("User not found");
+    // Compare before any check, so every failure takes as long as a wrong password.
+    const isValid = await comparePasswordOrPlaceholder(password, user?.password);
 
+    if (!user) throw new InvalidCredentialsError("User not found");
     if (!user.password) {
-        throw new Error("Password login is not enabled for this account");
+        throw new InvalidCredentialsError("Password login is not enabled for this account");
     }
-
-    const isValid = await comparePassword(password, user.password);
-    if (!isValid) throw new Error("Invalid password");
-
+    if (!isValid) throw new InvalidCredentialsError("Invalid password");
     if (user.status && user.status !== "active") {
-        throw new Error("Account is not active");
+        throw new InvalidCredentialsError("Account is not active");
     }
 
     const accessToken = generateAccessToken({
