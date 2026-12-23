@@ -30,7 +30,9 @@ export function dueAtFromCalendarDate(date: string): string {
 
 /** Drops any time of day from a `dueAt`. */
 export function toDueDay(value: Date): Date {
-    return new Date(Date.UTC(value.getUTCFullYear(), value.getUTCMonth(), value.getUTCDate()));
+    const day = new Date(value.getTime());
+    day.setUTCHours(0, 0, 0, 0);
+    return day;
 }
 
 /**

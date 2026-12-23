@@ -3,6 +3,7 @@
 "@semantask/services": minor
 "@semantask/types": minor
 "@semantask/task-worker": patch
+"@semantask/db": patch
 ---
 
 Due dates are calendar days.
@@ -12,8 +13,10 @@ Due dates are calendar days.
   until the day has ended in every time zone.
 - Everyone sees the same due day. Viewers west of UTC used to see the day before.
 - "today", "tomorrow" and weekdays in a message are read from the date where the
-  sender wrote it. `POST /api/messages` takes an optional `sentOn` (`YYYY-MM-DD`).
+  sender wrote it. `POST /api/messages` takes an optional `sentOn` (`YYYY-MM-DD`);
+  if it is missing or invalid, the message's creation date in UTC is used.
 - `GET /api/work-board` and `GET /api/organizations/:id/work-summary` take an
-  optional `today` (`YYYY-MM-DD`).
+  optional `today` (`YYYY-MM-DD`), the viewer's date. Without it, a task becomes
+  overdue once its due day has ended in every time zone.
 - The suggestion page asks for a due date without a time, and any time of day
   sent as a task's `dueAt` is dropped.

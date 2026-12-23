@@ -18,7 +18,8 @@ export function useOrganizationWorkSummary(organizationId?: string | null) {
 
     return useQuery({
         queryKey: queryKeys.workSummary.detail(organizationId ?? null, today),
-        queryFn: () => getOrganizationWorkSummary(organizationId as string, today),
+        // Read again on each fetch: a refetch after midnight may run before a render.
+        queryFn: () => getOrganizationWorkSummary(organizationId as string, localCalendarDate()),
         enabled,
     });
 }

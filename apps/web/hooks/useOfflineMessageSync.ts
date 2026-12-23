@@ -63,8 +63,9 @@ export function useOfflineMessageSync() {
                                     content: msg.content,
                                     conversationId: msg.conversationId,
                                     senderId: msg.senderId,
-                                    // When it was written, not when it finally went out.
-                                    sentOn: localCalendarDate(new Date(msg.createdAt)),
+                                    // The day it was written. Messages queued before `sentOn`
+                                    // was stored fall back to this device's current time zone.
+                                    sentOn: msg.sentOn ?? localCalendarDate(new Date(msg.createdAt)),
                                 }),
                             });
 

@@ -53,7 +53,8 @@ export function useWorkBoardList(params: {
                 due: listParams.due === "overdue" || listParams.due === "none"
                     ? listParams.due
                     : undefined,
-                today: listParams.today,
+                // Read again on each fetch: a refetch after midnight may run before a render.
+                today: listParams.today && localCalendarDate(),
                 page: listParams.page,
                 limit: listParams.limit,
             }),

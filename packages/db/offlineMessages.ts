@@ -8,6 +8,8 @@ export interface OfflineMessage {
     content: string;
     messageType: string;
     createdAt: string | Date;
+    /** The day it was written (`YYYY-MM-DD`), by the sender's calendar. */
+    sentOn?: string;
     senderId: string;
     status: string;
 }

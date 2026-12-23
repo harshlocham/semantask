@@ -25,6 +25,7 @@ describe("due dates are calendar days", () => {
 
     it("drops the time of day", () => {
         expect(toDueDay(new Date("2026-12-31T18:29:59.000Z")).toISOString()).toBe("2026-12-31T00:00:00.000Z");
+        expect(toDueDay(new Date("0099-12-31T10:00:00.000Z")).toISOString()).toBe("0099-12-31T00:00:00.000Z");
     });
 
     it("makes a task overdue the day after its due day, by the viewer's date", () => {

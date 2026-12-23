@@ -162,6 +162,7 @@ const MessageInput = () => {
                 content: tempMessage.content,
                 messageType: tempMessage.messageType,
                 createdAt: tempMessage.createdAt,
+                sentOn: localCalendarDate(new Date(tempMessage.createdAt)),
                 status: "queued",
             });
             toast("Message queued. Will send when online.");
