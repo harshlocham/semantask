@@ -16,6 +16,8 @@ import { resolveUserRefs, userRefOrFallback } from "./user-ref.service";
 const DOING_EXECUTION_STATUSES = ["executing", "partial", "waiting_for_input"] as const;
 
 export type ListWorkBoardInput = {
+    /** Who is looking: a direct conversation is labelled with the other person. */
+    viewerId: string;
     conversationId?: string;
     organizationId?: string;
     boardStatus?: BoardStatus;
@@ -146,7 +148,10 @@ export async function listWorkBoard(input: ListWorkBoardInput): Promise<WorkBoar
     ]);
 
     const items = rows.map((row) => normalizeTask(row));
-    const labels = await resolveConversationLabels(items.map((item) => item.conversationId));
+    const labels = await resolveConversationLabels(
+        items.map((item) => item.conversationId),
+        input.viewerId
+    );
     const assigneeIds = items.flatMap((item) => item.assignees);
     const assigneeRefs = await resolveUserRefs(assigneeIds);
 

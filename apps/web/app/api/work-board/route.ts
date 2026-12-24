@@ -100,6 +100,7 @@ export async function GET(req: Request) {
         }
 
         const result = await listWorkBoard({
+            viewerId: guard.user.id,
             conversationId,
             organizationId,
             boardStatus: isBoardStatus(boardStatusParam) ? boardStatusParam : undefined,

@@ -138,7 +138,10 @@ describe("GET /api/organizations/[id]/work-summary", () => {
 
         expect(response.status).toBe(200);
         expect(assertMembership).toHaveBeenCalledWith(organizationId, user.id);
-        expect(getOrganizationWorkSummary).toHaveBeenCalledWith(organizationId, "2026-12-22");
+        expect(getOrganizationWorkSummary).toHaveBeenCalledWith(organizationId, {
+            viewerId: user.id,
+            today: "2026-12-22",
+        });
         expect(body.data.openWork.counts.todo).toBe(1);
     });
 });

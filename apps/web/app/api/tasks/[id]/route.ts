@@ -54,7 +54,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
                 return NextResponse.json({ error: "Task not found" }, { status: 404 });
             }
 
-            return NextResponse.json(await enrichTaskForProduct(task as ITask), { status: 200 });
+            return NextResponse.json(await enrichTaskForProduct(task as ITask, guard.user.id), { status: 200 });
         } catch (error) {
             console.error("GET /api/tasks/:id error", error);
             return NextResponse.json({ error: "Failed to load task" }, { status: 500 });

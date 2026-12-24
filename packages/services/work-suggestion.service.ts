@@ -60,6 +60,8 @@ export type CreateWorkSuggestionResult = {
 };
 
 export type ListWorkSuggestionsInput = {
+    /** Who is looking: a direct conversation is labelled with the other person. */
+    viewerId: string;
     conversationId?: string;
     organizationId?: string;
     status?: WorkSuggestionStatus;
@@ -586,7 +588,8 @@ export async function listWorkSuggestions(
     ]);
 
     const labels = await resolveConversationLabels(
-        rows.map((row) => row.conversationId.toString())
+        rows.map((row) => row.conversationId.toString()),
+        input.viewerId
     );
 
     return {

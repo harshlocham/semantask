@@ -49,7 +49,7 @@ export async function GET(req: Request, context: RouteContext) {
         await assertOrganizationActive(id);
         await assertMembership(id, guard.user.id);
 
-        const summary = await getOrganizationWorkSummary(id, today);
+        const summary = await getOrganizationWorkSummary(id, { viewerId: guard.user.id, today });
 
         return NextResponse.json({
             success: true,

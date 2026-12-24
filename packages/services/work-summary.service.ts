@@ -143,8 +143,12 @@ function serializeOpenTask(
 
 export async function getOrganizationWorkSummary(
     organizationId: string,
-    /** The viewer's date (`YYYY-MM-DD`), which decides what is overdue. */
-    today?: string
+    { viewerId, today }: {
+        /** Who is looking: a direct conversation is labelled with the other person. */
+        viewerId: string;
+        /** The viewer's date (`YYYY-MM-DD`), which decides what is overdue. */
+        today?: string;
+    }
 ): Promise<WorkSummary> {
     await connectToDatabase();
 
@@ -321,7 +325,7 @@ export async function getOrganizationWorkSummary(
         ...openAssigneeRows.flatMap((row) => (row.assignees ?? []).map((id) => id.toString())),
     ];
     const [labels, userRefs] = await Promise.all([
-        resolveConversationLabels(conversationIdsForLabels),
+        resolveConversationLabels(conversationIdsForLabels, viewerId),
         resolveUserRefs(assigneeIds),
     ]);
 

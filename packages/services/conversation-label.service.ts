@@ -15,26 +15,32 @@ type LeanConversation = {
     participants?: Array<Types.ObjectId | IUser | { _id?: Types.ObjectId; username?: string }>;
 };
 
-function labelFromConversation(doc: LeanConversation): string {
+/**
+ * A direct conversation is named after the people in it other than the viewer,
+ * like the conversation list. Someone who is not in it sees everyone's name.
+ */
+function labelFromConversation(doc: LeanConversation, viewerId: string): string {
     if (doc.isGroup) {
         const group = doc.groupName?.trim() || doc.name?.trim();
         return group || "Group conversation";
     }
-    const participants = doc.participants ?? [];
-    for (const participant of participants) {
+    const others: string[] = [];
+    for (const participant of doc.participants ?? []) {
         if (participant && typeof participant === "object" && "username" in participant) {
-            const username = (participant as { username?: string }).username?.trim();
-            if (username) return username;
+            const username = participant.username?.trim();
+            if (username && String(participant._id) !== viewerId) others.push(username);
         }
     }
-    return doc.name?.trim() || "Conversation";
+    return others.join(", ") || doc.name?.trim() || "Conversation";
 }
 
 /**
- * Batch-resolve human-readable conversation labels for work surfaces.
+ * Batch-resolve human-readable conversation labels for work surfaces, as
+ * `viewerId` should see them. Do not share the result between viewers.
  */
 export async function resolveConversationLabels(
-    conversationIds: string[]
+    conversationIds: string[],
+    viewerId: string
 ): Promise<Map<string, string>> {
     const unique = Array.from(new Set(conversationIds.filter(isValidObjectId)));
     const byId = new Map<string, string>();
@@ -51,7 +57,7 @@ export async function resolveConversationLabels(
         .lean<LeanConversation[]>();
 
     for (const row of rows) {
-        byId.set(row._id.toString(), labelFromConversation(row));
+        byId.set(row._id.toString(), labelFromConversation(row, viewerId));
     }
 
     return byId;
