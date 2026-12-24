@@ -64,6 +64,7 @@ export async function GET(req: Request) {
         }
 
         const result = await listWorkSuggestions({
+            viewerId: guard.user.id,
             conversationId,
             organizationId,
             status: isSuggestionStatus(statusParam) ? statusParam : undefined,

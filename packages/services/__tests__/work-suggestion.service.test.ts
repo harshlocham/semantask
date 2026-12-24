@@ -69,6 +69,7 @@ import type { IWorkSuggestion } from "@semantask/db/models/WorkSuggestion";
 const messageId = new Types.ObjectId().toString();
 const conversationId = new Types.ObjectId().toString();
 const organizationId = new Types.ObjectId().toString();
+const viewerId = new Types.ObjectId().toString();
 const suggestionId = new Types.ObjectId().toString();
 
 function buildDoc(overrides: Partial<IWorkSuggestion> = {}): IWorkSuggestion {
@@ -307,7 +308,7 @@ describe("work-suggestion.service", () => {
 
     describe("listWorkSuggestions", () => {
         it("requires a conversation or organization scope", async () => {
-            await expect(listWorkSuggestions({})).rejects.toBeInstanceOf(ValidationError);
+            await expect(listWorkSuggestions({ viewerId })).rejects.toBeInstanceOf(ValidationError);
         });
 
         it("filters by conversation/status and paginates", async () => {
@@ -323,6 +324,7 @@ describe("work-suggestion.service", () => {
             });
 
             const result = await listWorkSuggestions({
+                viewerId,
                 conversationId,
                 status: "proposed",
                 page: 2.9,

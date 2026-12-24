@@ -74,6 +74,7 @@ import {
 import { ValidationError } from "../organization-errors";
 
 const organizationId = "507f1f77bcf86cd799439011";
+const viewerId = "507f1f77bcf86cd799439012";
 const conversationId = new Types.ObjectId("507f1f77bcf86cd799439012");
 const taskId = new Types.ObjectId("507f1f77bcf86cd799439013");
 const actionId = new Types.ObjectId("507f1f77bcf86cd799439014");
@@ -100,11 +101,11 @@ describe("getOrganizationWorkSummary", () => {
     });
 
     it("requires a valid organization id", async () => {
-        await expect(getOrganizationWorkSummary("bad-id")).rejects.toBeInstanceOf(ValidationError);
+        await expect(getOrganizationWorkSummary("bad-id", { viewerId })).rejects.toBeInstanceOf(ValidationError);
     });
 
     it("returns empty buckets when the org has no conversations", async () => {
-        const summary = await getOrganizationWorkSummary(organizationId);
+        const summary = await getOrganizationWorkSummary(organizationId, { viewerId });
 
         expect(summary.openWork.counts).toEqual({ todo: 0, doing: 0, done: 0 });
         expect(summary.openWork.overdue).toBe(0);
@@ -124,7 +125,7 @@ describe("getOrganizationWorkSummary", () => {
 
         conversationFind.mockReturnValue(mockFindChain([]));
 
-        const summary = await getOrganizationWorkSummary(organizationId);
+        const summary = await getOrganizationWorkSummary(organizationId, { viewerId });
 
         expect(summary.openWork.counts).toEqual({ todo: 2, doing: 1, done: 3 });
         expect(summary.openWork.overdue).toBe(1);
@@ -132,7 +133,7 @@ describe("getOrganizationWorkSummary", () => {
     });
 
     it("counts work as overdue only after the viewer's due day", async () => {
-        await getOrganizationWorkSummary(organizationId, "2026-12-22");
+        await getOrganizationWorkSummary(organizationId, { viewerId, today: "2026-12-22" });
 
         const cutoffs = [...countDocuments.mock.calls, ...find.mock.calls]
             .map(([filter]) => filter.dueAt?.$lt)
@@ -170,7 +171,7 @@ describe("getOrganizationWorkSummary", () => {
             ])
         );
 
-        const summary = await getOrganizationWorkSummary(organizationId);
+        const summary = await getOrganizationWorkSummary(organizationId, { viewerId });
 
         expect(summary.agingApprovals.pending).toBe(2);
         expect(summary.agingApprovals.aging).toBe(1);
@@ -198,7 +199,7 @@ describe("getOrganizationWorkSummary", () => {
                 ])
             );
 
-        const summary = await getOrganizationWorkSummary(organizationId);
+        const summary = await getOrganizationWorkSummary(organizationId, { viewerId });
 
         expect(summary.openWork.openAgeMs).not.toBeNull();
         expect(summary.openWork.oldest).toEqual([

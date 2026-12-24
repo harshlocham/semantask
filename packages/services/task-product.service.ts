@@ -60,7 +60,7 @@ export function hasPendingApproval(actions: ReadonlyArray<Pick<ITaskAction, "exe
     return actions.some((action) => action.executionState === "approval_pending");
 }
 
-export async function enrichTaskForProduct(doc: ITask): Promise<TaskRecord> {
+export async function enrichTaskForProduct(doc: ITask, viewerId: string): Promise<TaskRecord> {
     const record = normalizeTask(doc);
     const actions = await listTaskActionsForTask(record._id);
     const pendingApproval = hasPendingApproval(actions);
@@ -79,7 +79,7 @@ export async function enrichTaskForProduct(doc: ITask): Promise<TaskRecord> {
         ...actions.map((action) => action.actorId?.toString()).filter(Boolean) as string[],
     ];
     const refs = await resolveUserRefs(userIds);
-    const labels = await resolveConversationLabels([record.conversationId]);
+    const labels = await resolveConversationLabels([record.conversationId], viewerId);
 
     return {
         ...record,

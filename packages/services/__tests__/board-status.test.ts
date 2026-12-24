@@ -74,13 +74,15 @@ describe("boardStatusQuery", () => {
 });
 
 describe("listWorkBoard", () => {
+    const viewerId = "507f1f77bcf86cd799439012";
+
     it("requires conversation or organization scope", async () => {
-        await expect(listWorkBoard({})).rejects.toBeInstanceOf(ValidationError);
+        await expect(listWorkBoard({ viewerId })).rejects.toBeInstanceOf(ValidationError);
     });
 
     it("filters overdue by the viewer's date", async () => {
         (TaskModel.countDocuments as jest.Mock).mockResolvedValue(0);
-        await listWorkBoard({ organizationId: "507f1f77bcf86cd799439011", due: "overdue", today: "2026-12-22" });
+        await listWorkBoard({ viewerId, organizationId: "507f1f77bcf86cd799439011", due: "overdue", today: "2026-12-22" });
         expect(TaskModel.countDocuments).toHaveBeenCalledWith({
             $and: expect.arrayContaining([
                 { dueAt: { $ne: null, $lt: new Date("2026-12-22T00:00:00.000Z") } },

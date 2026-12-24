@@ -109,7 +109,7 @@ describe("GET /api/work-board", () => {
 
         expect((await GET(new Request(`${url}&today=2026-12-22`))).status).toBe(200);
         expect(listWorkBoard).toHaveBeenCalledWith(
-            expect.objectContaining({ due: "overdue", today: "2026-12-22" })
+            expect.objectContaining({ viewerId: user.id, due: "overdue", today: "2026-12-22" })
         );
     });
 

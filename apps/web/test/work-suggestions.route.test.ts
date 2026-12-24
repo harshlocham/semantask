@@ -187,6 +187,7 @@ describe("GET /api/work-suggestions", () => {
 
         expect(response.status).toBe(200);
         expect(listWorkSuggestions).toHaveBeenCalledWith({
+            viewerId: user.id,
             conversationId: "507f1f77bcf86cd799439014",
             organizationId: undefined,
             status: "proposed",
