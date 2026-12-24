@@ -11,6 +11,7 @@ import {
     // SocketEvents,
 } from "@semantask/types";
 import useChatStore from "@/store/chat-store";
+import { accountGeneration } from "@/store/account-generation";
 import { registerTaskSocketListeners } from "@/hooks/socketListeners";
 import { isMessageDTO } from "@semantask/types/utils/message.guard";
 import { UIMessage } from "@semantask/types";
@@ -91,12 +92,14 @@ export function registerGlobalSocketListeners() {
         const id = String(conversationId || "").trim();
         if (!id) return null;
 
-        const existingRequest = conversationFetchInFlight.get(id);
+        const account = accountGeneration();
+        // Per account: the next one must not join a load whose answer is dropped.
+        const requestKey = `${account}:${id}`;
+        const existingRequest = conversationFetchInFlight.get(requestKey);
         if (existingRequest) {
             return existingRequest;
         }
 
-        const accountId = useChatStore.getState().currentUserId;
         const request = (async () => {
             try {
                 // Use authenticatedFetch so we wait for auth bootstrap and single-flight refresh
@@ -107,7 +110,7 @@ export function registerGlobalSocketListeners() {
 
                 const conversation = (await response.json()) as ClientConversation;
                 // The person may have signed out while this was loading.
-                if (useChatStore.getState().currentUserId !== accountId) return null;
+                if (accountGeneration() !== account) return null;
                 useChatStore.getState().upsertConversation(conversation);
                 return conversation;
             } catch (err) {
@@ -120,10 +123,10 @@ export function registerGlobalSocketListeners() {
                 return null;
             })
             .finally(() => {
-                conversationFetchInFlight.delete(id);
+                conversationFetchInFlight.delete(requestKey);
             });
 
-        conversationFetchInFlight.set(id, request);
+        conversationFetchInFlight.set(requestKey, request);
         return request;
     };
 
@@ -135,7 +138,7 @@ export function registerGlobalSocketListeners() {
 
         const uiMessage = convertDTOToUI(dto);
         const conversationId = String(uiMessage.conversationId);
-        const accountId = useChatStore.getState().currentUserId;
+        const account = accountGeneration();
         const hasConversation = useChatStore
             .getState()
             .conversations
@@ -143,7 +146,7 @@ export function registerGlobalSocketListeners() {
 
         if (!hasConversation) {
             await fetchConversationById(conversationId);
-            if (useChatStore.getState().currentUserId !== accountId) return;
+            if (accountGeneration() !== account) return;
         }
 
         useChatStore.getState().receiveMessage(uiMessage);

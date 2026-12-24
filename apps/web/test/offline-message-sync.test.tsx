@@ -1,5 +1,5 @@
 /** @jest-environment jsdom */
-import { renderHook, waitFor } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 
 const mockFetch = jest.fn();
 let mockQueue: Array<Record<string, unknown>> = [];
@@ -30,6 +30,13 @@ jest.mock("react-hot-toast", () => ({
 }));
 
 import { useOfflineMessageSync } from "@/hooks/useOfflineMessageSync";
+import { socket } from "@/lib/socket/socketClient";
+import { startNewAccountGeneration } from "@/store/account-generation";
+
+function signInAs(userId: string) {
+    startNewAccountGeneration();
+    mockChat.currentUserId = userId;
+}
 
 const queued = {
     tempId: "temp-1",
@@ -93,11 +100,47 @@ describe("resending queued messages", () => {
         await jest.advanceTimersByTimeAsync(0);
         expect(mockFetch).toHaveBeenCalledTimes(1);
 
-        mockChat.currentUserId = "user-2";
-        await jest.advanceTimersByTimeAsync(60_000);
+        signInAs("user-2");
+        await act(() => jest.advanceTimersByTimeAsync(60_000));
 
         expect(mockFetch).toHaveBeenCalledTimes(1);
         expect(mockStore.removeFromQueue).not.toHaveBeenCalled();
+    });
+
+    it("sends the next person's messages once the previous batch has stopped", async () => {
+        jest.useFakeTimers();
+        jest.spyOn(console, "warn").mockImplementation(() => undefined);
+        mockFetch.mockResolvedValueOnce({ ok: false, status: 503 });
+        mockQueue = [
+            { ...queued, createdAt: new Date() },
+            { ...queued, tempId: "temp-2", senderId: "user-2", createdAt: new Date() },
+        ];
+        const { rerender } = renderHook(() => useOfflineMessageSync());
+        await act(() => jest.advanceTimersByTimeAsync(0));
+
+        // Everything about the new account loads while the first batch still waits.
+        signInAs("user-2");
+        rerender();
+        expect(mockFetch).toHaveBeenCalledTimes(1);
+
+        await act(() => jest.advanceTimersByTimeAsync(60_000));
+        expect(mockFetch).toHaveBeenCalledTimes(2);
+        expect(JSON.parse(mockFetch.mock.calls[1][1].body).senderId).toBe("user-2");
+        expect(mockStore.removeFromQueue.mock.calls).toEqual([["temp-2"]]);
+    });
+
+    it("does not announce a message as the next person when it was saved late", async () => {
+        let answer: (response: unknown) => void = () => undefined;
+        mockFetch.mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }));
+        mockQueue = [{ ...queued, createdAt: new Date() }];
+        renderHook(() => useOfflineMessageSync());
+
+        signInAs("user-2");
+        await act(async () => answer({ ok: true, json: async () => ({ _id: "message-1" }) }));
+
+        expect(mockStore.removeFromQueue).toHaveBeenCalledWith("temp-1");
+        expect(socket.emit).not.toHaveBeenCalled();
+        expect(mockChat.replaceTempMessage).not.toHaveBeenCalled();
     });
 
     it("keeps a message the server says another account wrote, without retrying", async () => {

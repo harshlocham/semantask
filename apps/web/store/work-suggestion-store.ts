@@ -4,6 +4,7 @@ import { create } from "zustand";
 import type { WorkSuggestionRecord } from "@semantask/types";
 import { listWorkSuggestions } from "@/lib/utils/api";
 import { buildSuggestionIdByMessageId } from "@/lib/work-suggestions/map";
+import { accountGeneration } from "@/store/account-generation";
 
 type WorkSuggestionStore = {
     suggestionIdByMessageId: Record<string, Record<string, string>>;
@@ -20,6 +21,12 @@ type WorkSuggestionStore = {
 const inFlight = new Map<string, Promise<void>>();
 /** Set when a caller joins an in-flight refresh; drained by a trailing fetch. */
 const pendingTrailingRefresh = new Set<string>();
+
+/** Lets the next account start its own loads instead of joining these. */
+export function forgetSuggestionLoads() {
+    inFlight.clear();
+    pendingTrailingRefresh.clear();
+}
 
 const PAGE_LIMIT = 100;
 
@@ -60,12 +67,14 @@ async function fetchConversationSuggestions(
     set: (partial: Partial<WorkSuggestionStore> | ((state: WorkSuggestionStore) => Partial<WorkSuggestionStore>)) => void,
     conversationId: string
 ): Promise<void> {
+    const account = accountGeneration();
     pendingTrailingRefresh.add(conversationId);
 
-    for (;;) {
+    while (accountGeneration() === account) {
         const existing = inFlight.get(conversationId);
         if (existing) {
             await existing;
+            if (accountGeneration() !== account) return;
             if (!pendingTrailingRefresh.has(conversationId) && !inFlight.has(conversationId)) {
                 return;
             }
@@ -91,6 +100,7 @@ async function fetchConversationSuggestions(
             try {
                 const proposed = await fetchAllSuggestions(conversationId, "proposed");
                 const converted = await fetchAllSuggestions(conversationId, "converted");
+                if (accountGeneration() !== account) return;
                 const map = buildSuggestionIdByMessageId(proposed);
                 set((state) => ({
                     suggestionIdByMessageId: {
@@ -110,6 +120,7 @@ async function fetchConversationSuggestions(
                     },
                 }));
             } catch (error) {
+                if (accountGeneration() !== account) return;
                 set((state) => ({
                     loadingByConversation: {
                         ...state.loadingByConversation,
@@ -129,7 +140,8 @@ async function fetchConversationSuggestions(
         try {
             await run;
         } finally {
-            inFlight.delete(conversationId);
+            // After an account change this entry belongs to the next account.
+            if (inFlight.get(conversationId) === run) inFlight.delete(conversationId);
         }
     }
 }
@@ -196,8 +208,5 @@ export default useWorkSuggestionStore;
 
 /** Test-only helpers for in-flight / trailing-refresh behavior. */
 export const __workSuggestionStoreTestUtils = {
-    resetInFlight() {
-        inFlight.clear();
-        pendingTrailingRefresh.clear();
-    },
+    resetInFlight: forgetSuggestionLoads,
 };

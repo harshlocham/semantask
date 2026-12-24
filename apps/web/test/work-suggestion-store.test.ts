@@ -9,6 +9,7 @@ jest.mock("@/lib/utils/api", () => ({
 import useWorkSuggestionStore, {
     __workSuggestionStoreTestUtils,
 } from "@/store/work-suggestion-store";
+import { resetAccountState } from "@/store/reset-account-state";
 
 function suggestion(id: string, messageId: string) {
     return {
@@ -119,5 +120,54 @@ describe("work-suggestion-store", () => {
 
         expect(listWorkSuggestions.mock.calls.length).toBeGreaterThanOrEqual(2);
         expect(useWorkSuggestionStore.getState().getSuggestionId("conv-1", "m2")).toBe("s2");
+    });
+
+    describe("when the account changes during a load", () => {
+        type Answer = { resolve: (page: unknown) => void; reject: (error: Error) => void };
+        const page = (...items: unknown[]) => ({
+            items,
+            pagination: { page: 1, limit: 100, total: items.length, totalPages: 1 },
+        });
+        let answers: Answer[];
+
+        beforeEach(() => {
+            answers = [];
+            listWorkSuggestions.mockImplementation(
+                () => new Promise((resolve, reject) => { answers.push({ resolve, reject }); })
+            );
+        });
+
+        it.each([
+            ["answer", (first: Answer) => first.resolve(page(suggestion("s1", "m1")))],
+            ["error", (first: Answer) => first.reject(new Error("Forbidden"))],
+        ])("drops a late %s", async (_kind, finish) => {
+            const load = useWorkSuggestionStore.getState().loadConversation("conv-1");
+            resetAccountState();
+            finish(answers[0]);
+            listWorkSuggestions.mockImplementation(async () => page());
+            await load;
+
+            expect(useWorkSuggestionStore.getState()).toEqual(useWorkSuggestionStore.getInitialState());
+        });
+
+        it("lets the next account load the same conversation at once", async () => {
+            const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+            void useWorkSuggestionStore.getState().loadConversation("conv-1");
+            resetAccountState();
+            const next = useWorkSuggestionStore.getState().loadConversation("conv-1");
+            expect(answers).toHaveLength(2);
+
+            // The first account's load ends while the next one is still running.
+            answers[0].reject(new Error("Forbidden"));
+            await tick();
+            const joined = useWorkSuggestionStore.getState().loadConversation("conv-1");
+            await tick();
+            expect(answers).toHaveLength(2);
+
+            listWorkSuggestions.mockImplementation(async () => page(suggestion("s2", "m2")));
+            answers[1].resolve(page(suggestion("s2", "m2")));
+            await Promise.all([next, joined]);
+            expect(useWorkSuggestionStore.getState().getSuggestionId("conv-1", "m2")).toBe("s2");
+        });
     });
 });

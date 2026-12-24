@@ -21,7 +21,7 @@ export async function POST(req: NextRequest) {
 
             // A message queued offline can outlive the session it was written in.
             // Saving it now would put one person's words under another's name.
-            if (parsed.senderId && parsed.senderId !== senderId) {
+            if (parsed.senderId !== undefined && parsed.senderId !== senderId) {
                 return NextResponse.json(
                     { error: "This message was written by another account" },
                     { status: 409 }

@@ -14,4 +14,9 @@ person's data.
 - `POST /api/messages` answers 409 when the request names a `senderId` other
   than the signed-in account. It used to save the message under the signed-in
   account's name.
-- A notification that is sent again replaces the earlier one in the tray.
+- Requests still running when the account changes no longer put the previous
+  person's data back.
+- Logging out keeps you signed in and shows an error when the server refuses it.
+  It used to show the login page while the session still worked.
+- A notification with the same dedupe key as an earlier one replaces it in the
+  tray.

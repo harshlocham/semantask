@@ -16,6 +16,7 @@ import Image from "next/image";
 import Link from "next/link";
 import toast from "react-hot-toast";
 import useChatStore from "@/store/chat-store";
+import { accountGeneration } from "@/store/account-generation";
 import {
     createConversation,
     createOrganizationInvitation,
@@ -226,6 +227,7 @@ const UserListDialog = ({
         const isGroup = selected.length > 1;
         if (isGroup && !groupName.trim()) return;
         setIsCreating(true);
+        const account = accountGeneration();
 
         try {
             let imageUrl: string | undefined;
@@ -241,6 +243,8 @@ const UserListDialog = ({
                 groupName: isGroup ? groupName.trim() : undefined,
                 image: isGroup ? imageUrl : undefined,
             });
+
+            if (accountGeneration() !== account) return;
 
             const matchedUsers = selected.map(asClientUser);
             const otherUser = matchedUsers[0];

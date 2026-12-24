@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { LogOut, Menu } from "lucide-react";
+import { toast } from "sonner";
 import { InboxSubnav } from "@/components/inbox/inbox-subnav";
 import { OrganizationSwitcher } from "@/components/organizations/organization-switcher";
 import { WorkSearchBox } from "@/components/work/work-search-box";
@@ -109,15 +110,23 @@ export function WorkspaceShell({
         ? approvalsQuery.data.length
         : undefined;
 
-    function logout() {
+    async function logout() {
+        try {
+            const response = await authenticatedFetch("/api/auth/logout", { method: "POST" });
+            if (!response.ok) throw new Error(`Logout refused (${response.status})`);
+        } catch (error) {
+            // The session cookies are still valid, so do not look signed out.
+            console.error("Failed to log out", error);
+            toast.error("Couldn't log out. Please try again.");
+            return;
+        }
+
         const socket = getSocket();
         if (socket.connected) {
             socket.disconnect();
         }
-        void authenticatedFetch("/api/auth/logout", { method: "POST" }).then(() => {
-            signedOut();
-            router.push("/login");
-        });
+        signedOut();
+        router.push("/login");
     }
 
     function renderNav() {

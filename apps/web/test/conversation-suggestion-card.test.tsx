@@ -45,6 +45,7 @@ jest.mock("@/context/UserContext", () => ({
 
 import { ConversationSuggestionCard } from "@/components/chat/conversation-suggestion-card";
 import useTaskStore from "@/store/task-store";
+import { startNewAccountGeneration } from "@/store/account-generation";
 
 function buildSuggestion(overrides: Partial<WorkSuggestionRecord> = {}): WorkSuggestionRecord {
     return {
@@ -196,6 +197,21 @@ describe("ConversationSuggestionCard", () => {
             "This suggestion already had a task, so your changes were not applied."
         );
         expect(applySuggestion).toHaveBeenCalled();
+    });
+
+    it("drops the accept response when the account changed meanwhile", async () => {
+        acceptWorkSuggestionApi.mockImplementation(async () => {
+            startNewAccountGeneration();
+            return { suggestion: buildSuggestion({ status: "converted" }), task: buildTask() };
+        });
+        render(<ConversationSuggestionCard suggestion={buildSuggestion()} />);
+        fireEvent.click(screen.getByRole("button", { name: "Review" }));
+        fireEvent.click(screen.getByRole("button", { name: "Create task" }));
+
+        await waitFor(() => expect(screen.getByRole("button", { name: "Create task" })).toBeEnabled());
+        expect(acceptWorkSuggestionApi).toHaveBeenCalledTimes(1);
+        expect(applySuggestion).not.toHaveBeenCalled();
+        expect(useTaskStore.getState().tasksById).toEqual({});
     });
 
     it("keeps a newer task that arrived before the accept response", async () => {

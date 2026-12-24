@@ -14,6 +14,7 @@ import { useOfflineStore } from '@/store/offline-store';
 import { useNetworkStatus } from '@/lib/hooks/useNetworkStatus';
 import { useRateLimitHandler } from "@/lib/hooks/useRateLimitHandler";
 import useSocketStore from "@/store/useSocketStore";
+import { accountGeneration } from "@/store/account-generation";
 import { UIMessage } from "@semantask/types";
 import { localCalendarDate, SocketEvents } from "@semantask/types";
 import { useUser } from "@/context/UserContext";
@@ -169,6 +170,7 @@ const MessageInput = () => {
             return;
         }
 
+        const account = accountGeneration();
         try {
             const res = await authenticatedFetch("/api/messages", {
                 method: "POST",
@@ -188,6 +190,7 @@ const MessageInput = () => {
 
             if (!res.ok) throw new Error("Failed to send message");
             const message = await res.json();
+            if (accountGeneration() !== account) return;
 
             sendMessage(message, conversationMembers);
             updateLastMessage(String(sel), message);
@@ -202,6 +205,7 @@ const MessageInput = () => {
     const handleImageUpload = async (result: { url?: string; fileId?: string }) => {
         if (!result.url || !me || !sel) return;
 
+        const account = accountGeneration();
         try {
             const res = await authenticatedFetch("/api/messages", {
                 method: "POST",
@@ -217,6 +221,7 @@ const MessageInput = () => {
             if (!res.ok) throw new Error("Failed to send image message");
 
             const message = await res.json();
+            if (accountGeneration() !== account) return;
             addMessage(String(sel), message);
             sendMessage(message, conversationMembers);
             toast.success("Image sent successfully!");

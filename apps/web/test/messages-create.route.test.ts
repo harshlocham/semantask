@@ -31,12 +31,13 @@ function post(body: Record<string, unknown>) {
 
 describe("POST /api/messages author check", () => {
     beforeEach(() => {
+        jest.clearAllMocks();
         mockAccess.mockResolvedValue({});
         mockCreateMessage.mockResolvedValue({ _id: "m1" });
     });
 
-    it("refuses a message another account wrote, even in a shared conversation", async () => {
-        const response = await post({ senderId: "alice" });
+    it.each(["alice", ""])("refuses a message written by %j, even in a shared conversation", async (senderId) => {
+        const response = await post({ senderId });
         expect(response.status).toBe(409);
         expect(mockCreateMessage).not.toHaveBeenCalled();
     });
