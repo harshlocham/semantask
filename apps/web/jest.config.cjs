@@ -22,6 +22,7 @@ module.exports = {
     "^@/lib/Db/(.*)$": "<rootDir>/../../packages/db/$1",
     "^@/lib/services/(.*)$": "<rootDir>/../../packages/services/$1",
     "^@/lib/repositories/(.*)$": "<rootDir>/../../packages/services/repositories/$1",
+    "^@/lib/validators/(.*)$": "<rootDir>/../../packages/services/validators/$1",
     "^@/server/normalizers/(.*)$": "<rootDir>/../../packages/services/normalizers/$1",
     "^@/lib/hooks/(.*)$": "<rootDir>/hooks/$1",
     "^@/lib/socket/(.*)$": "<rootDir>/hooks/$1",

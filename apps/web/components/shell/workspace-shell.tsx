@@ -87,7 +87,7 @@ export function WorkspaceShell({
 }) {
     const pathname = usePathname() ?? "";
     const router = useRouter();
-    const { user } = useUser();
+    const { user, signedOut } = useUser();
     const [navOpen, setNavOpen] = useState(false);
     const { organizationId, canManageMembers } = useActiveOrganization();
     const suggestionsQuery = useWorkSuggestionsList({
@@ -115,6 +115,7 @@ export function WorkspaceShell({
             socket.disconnect();
         }
         void authenticatedFetch("/api/auth/logout", { method: "POST" }).then(() => {
+            signedOut();
             router.push("/login");
         });
     }

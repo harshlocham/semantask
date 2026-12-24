@@ -4,7 +4,7 @@ import { renderHook, waitFor } from "@testing-library/react";
 const mockFetch = jest.fn();
 let mockQueue: Array<Record<string, unknown>> = [];
 const mockStore = { loadQueue: jest.fn(), removeFromQueue: jest.fn() };
-const mockChat = { replaceTempMessage: jest.fn(), conversations: [] };
+const mockChat = { replaceTempMessage: jest.fn(), conversations: [], currentUserId: "user-1" as string | null };
 
 jest.mock("@/store/offline-store", () => ({
     useOfflineStore: (select: (state: unknown) => unknown) =>
@@ -12,7 +12,10 @@ jest.mock("@/store/offline-store", () => ({
 }));
 jest.mock("@/store/chat-store", () => ({
     __esModule: true,
-    default: (select: (state: unknown) => unknown) => select(mockChat),
+    default: Object.assign(
+        (select: (state: unknown) => unknown) => select(mockChat),
+        { getState: () => mockChat }
+    ),
 }));
 jest.mock("@/hooks/useNetworkStatus", () => ({ useNetworkStatus: () => true }));
 jest.mock("@/lib/socket/socketClient", () => ({
@@ -51,7 +54,11 @@ describe("resending queued messages", () => {
         jest.spyOn(console, "log").mockImplementation(() => undefined);
         mockFetch.mockResolvedValue({ ok: true, json: async () => ({ _id: "message-1" }) });
     });
-    afterEach(() => jest.restoreAllMocks());
+    afterEach(() => {
+        jest.useRealTimers();
+        jest.restoreAllMocks();
+        mockChat.currentUserId = "user-1";
+    });
 
     it("keeps the day stored when the message was written", async () => {
         const body = await resentBody({
@@ -65,5 +72,42 @@ describe("resending queued messages", () => {
     it("works out the day for messages queued without one", async () => {
         const body = await resentBody({ ...queued, createdAt: new Date(2026, 11, 22, 12) });
         expect(body.sentOn).toBe("2026-12-22");
+    });
+
+    it("sends only the signed-in person's messages", async () => {
+        const other = { ...queued, tempId: "temp-2", senderId: "user-2", createdAt: new Date() };
+        mockQueue = [other, { ...queued, createdAt: new Date() }];
+        renderHook(() => useOfflineMessageSync());
+        await waitFor(() => expect(mockStore.removeFromQueue).toHaveBeenCalledWith("temp-1"));
+
+        expect(mockFetch).toHaveBeenCalledTimes(1);
+        expect(mockStore.removeFromQueue).not.toHaveBeenCalledWith("temp-2");
+    });
+
+    it("stops retrying once someone else signs in", async () => {
+        jest.useFakeTimers();
+        jest.spyOn(console, "warn").mockImplementation(() => undefined);
+        mockFetch.mockResolvedValue({ ok: false, status: 503 });
+        mockQueue = [{ ...queued, createdAt: new Date() }];
+        renderHook(() => useOfflineMessageSync());
+        await jest.advanceTimersByTimeAsync(0);
+        expect(mockFetch).toHaveBeenCalledTimes(1);
+
+        mockChat.currentUserId = "user-2";
+        await jest.advanceTimersByTimeAsync(60_000);
+
+        expect(mockFetch).toHaveBeenCalledTimes(1);
+        expect(mockStore.removeFromQueue).not.toHaveBeenCalled();
+    });
+
+    it("keeps a message the server says another account wrote, without retrying", async () => {
+        jest.useFakeTimers();
+        mockFetch.mockResolvedValue({ ok: false, status: 409 });
+        mockQueue = [{ ...queued, createdAt: new Date() }];
+        renderHook(() => useOfflineMessageSync());
+        await jest.advanceTimersByTimeAsync(60_000);
+
+        expect(mockFetch).toHaveBeenCalledTimes(1);
+        expect(mockStore.removeFromQueue).not.toHaveBeenCalled();
     });
 });

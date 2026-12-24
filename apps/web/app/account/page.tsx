@@ -5,11 +5,13 @@ import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { useUser } from "@/context/UserContext";
 import { authenticatedFetch } from "@/lib/utils/api";
 import { checkPasswordPolicy, passwordPolicyMessage } from "@semantask/types";
 
 export default function AccountPage() {
     const router = useRouter();
+    const { signedOut } = useUser();
     const [oldPassword, setOldPassword] = useState("");
     const [newPassword, setNewPassword] = useState("");
     const [passwordMessage, setPasswordMessage] = useState<string | null>(null);
@@ -40,6 +42,7 @@ export default function AccountPage() {
             setOldPassword("");
             setNewPassword("");
             setPasswordMessage("Password updated. Sign in again.");
+            signedOut();
             router.replace("/login");
         } catch (error) {
             setPasswordError(error instanceof Error ? error.message : "Could not change password.");
@@ -61,6 +64,7 @@ export default function AccountPage() {
                 setRevoking(false);
                 return;
             }
+            signedOut();
             router.replace("/login");
         } catch (error) {
             setRevokeError(error instanceof Error ? error.message : "Could not revoke sessions.");

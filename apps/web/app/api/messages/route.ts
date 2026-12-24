@@ -19,6 +19,15 @@ export async function POST(req: NextRequest) {
             const requestBody = await req.json();
             const parsed = CreateMessageSchema.parse(requestBody);
 
+            // A message queued offline can outlive the session it was written in.
+            // Saving it now would put one person's words under another's name.
+            if (parsed.senderId && parsed.senderId !== senderId) {
+                return NextResponse.json(
+                    { error: "This message was written by another account" },
+                    { status: 409 }
+                );
+            }
+
             const access = await requireConversationAccess(parsed.conversationId, guard.user);
             if (access.response) return access.response;
 

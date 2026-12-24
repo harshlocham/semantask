@@ -3,7 +3,7 @@
  */
 import React from "react";
 import { beforeEach, describe, expect, it, jest } from "@jest/globals";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { SocketEvents } from "@semantask/types";
 
 const mockOn = jest.fn();
@@ -65,5 +65,22 @@ describe("NotificationTray", () => {
             "href",
             "/work/task-1"
         );
+    });
+
+    it("shows a repeated notification once, with its latest text", () => {
+        render(<NotificationTray />);
+        const handler = mockOn.mock.calls.find(
+            (call) => call[0] === SocketEvents.USER_NOTIFICATION
+        )?.[1] as (payload: Record<string, unknown>) => void;
+        const send = (dedupeKey: string, text: string) =>
+            act(() => handler({ kind: "task_assigned", subject: "Assigned", text, dedupeKey }));
+
+        send("assign:task-1", "First");
+        send("assign:task-2", "Other");
+        send("assign:task-1", "Latest");
+
+        fireEvent.click(screen.getByTestId("notification-tray-toggle"));
+        const items = screen.getAllByRole("listitem").map((item) => item.textContent);
+        expect(items).toEqual(["AssignedLatest", "AssignedOther"]);
     });
 });

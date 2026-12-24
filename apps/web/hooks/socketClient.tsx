@@ -96,6 +96,7 @@ export function registerGlobalSocketListeners() {
             return existingRequest;
         }
 
+        const accountId = useChatStore.getState().currentUserId;
         const request = (async () => {
             try {
                 // Use authenticatedFetch so we wait for auth bootstrap and single-flight refresh
@@ -105,6 +106,8 @@ export function registerGlobalSocketListeners() {
                 }
 
                 const conversation = (await response.json()) as ClientConversation;
+                // The person may have signed out while this was loading.
+                if (useChatStore.getState().currentUserId !== accountId) return null;
                 useChatStore.getState().upsertConversation(conversation);
                 return conversation;
             } catch (err) {
@@ -132,6 +135,7 @@ export function registerGlobalSocketListeners() {
 
         const uiMessage = convertDTOToUI(dto);
         const conversationId = String(uiMessage.conversationId);
+        const accountId = useChatStore.getState().currentUserId;
         const hasConversation = useChatStore
             .getState()
             .conversations
@@ -139,6 +143,7 @@ export function registerGlobalSocketListeners() {
 
         if (!hasConversation) {
             await fetchConversationById(conversationId);
+            if (useChatStore.getState().currentUserId !== accountId) return;
         }
 
         useChatStore.getState().receiveMessage(uiMessage);

@@ -7,6 +7,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 
 const authenticatedFetch = jest.fn();
 const replace = jest.fn();
+const mockSignedOut = jest.fn();
 
 jest.mock("next/navigation", () => ({
     useRouter: () => ({ replace }),
@@ -16,12 +17,17 @@ jest.mock("@/lib/utils/api", () => ({
     authenticatedFetch: (...args: unknown[]) => authenticatedFetch(...args),
 }));
 
+jest.mock("@/context/UserContext", () => ({
+    useUser: () => ({ signedOut: () => mockSignedOut() }),
+}));
+
 import AccountPage from "@/app/account/page";
 
 describe("AccountPage", () => {
     beforeEach(() => {
         authenticatedFetch.mockReset();
         replace.mockReset();
+        mockSignedOut.mockReset();
     });
 
     it("changes the password through the existing endpoint", async () => {
@@ -53,6 +59,7 @@ describe("AccountPage", () => {
             });
         });
         expect(replace).toHaveBeenCalledWith("/login");
+        expect(mockSignedOut).toHaveBeenCalledTimes(1);
     });
 
     it("revokes every session through the existing endpoint", async () => {
@@ -70,5 +77,6 @@ describe("AccountPage", () => {
             });
         });
         expect(replace).toHaveBeenCalledWith("/login");
+        expect(mockSignedOut).toHaveBeenCalledTimes(1);
     });
 });
