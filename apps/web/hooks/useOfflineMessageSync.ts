@@ -99,12 +99,13 @@ export function useOfflineMessageSync() {
                                     ? msg.conversationMembers
                                     : fallbackMembers;
 
-                            // The socket and the chat now belong to whoever is signed in.
+                            // Announced even after an account change: it is saved, and the
+                            // socket server refuses it from anyone but its author.
+                            socket.emit("message:send", {
+                                data: savedMsg,
+                                conversationMembers,
+                            });
                             if (accountGeneration() === account) {
-                                socket.emit("message:send", {
-                                    data: savedMsg,
-                                    conversationMembers,
-                                });
                                 replaceTempMessage(msg.conversationId, msg.tempId, savedMsg);
                             }
                             await removeFromQueue(msg.tempId);

@@ -178,6 +178,8 @@ const MessageInput = () => {
                 body: JSON.stringify({
                     content: tempMessage.content,
                     conversationId: sel,
+                    // A retry can run after someone else signed in; the server then refuses it.
+                    senderId: String(me._id),
                     sentOn: localCalendarDate(new Date(tempMessage.createdAt)),
                     ...(replyToId ? { replyTo: replyToId } : {}),
                 }),
@@ -190,9 +192,11 @@ const MessageInput = () => {
 
             if (!res.ok) throw new Error("Failed to send message");
             const message = await res.json();
-            if (accountGeneration() !== account) return;
 
+            // Announced even after an account change: it is saved, and the socket
+            // server refuses it from anyone but its author.
             sendMessage(message, conversationMembers);
+            if (accountGeneration() !== account) return;
             updateLastMessage(String(sel), message);
             replaceTempMessage(String(sel), tempId, message);
         } catch (err) {
@@ -221,9 +225,9 @@ const MessageInput = () => {
             if (!res.ok) throw new Error("Failed to send image message");
 
             const message = await res.json();
+            sendMessage(message, conversationMembers);
             if (accountGeneration() !== account) return;
             addMessage(String(sel), message);
-            sendMessage(message, conversationMembers);
             toast.success("Image sent successfully!");
             setShowImageUpload(false);
         } catch (err) {

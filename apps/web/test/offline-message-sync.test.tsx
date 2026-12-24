@@ -129,7 +129,7 @@ describe("resending queued messages", () => {
         expect(mockStore.removeFromQueue.mock.calls).toEqual([["temp-2"]]);
     });
 
-    it("does not announce a message as the next person when it was saved late", async () => {
+    it("announces a message that was saved late, but leaves the next person's chat alone", async () => {
         let answer: (response: unknown) => void = () => undefined;
         mockFetch.mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }));
         mockQueue = [{ ...queued, createdAt: new Date() }];
@@ -139,7 +139,7 @@ describe("resending queued messages", () => {
         await act(async () => answer({ ok: true, json: async () => ({ _id: "message-1" }) }));
 
         expect(mockStore.removeFromQueue).toHaveBeenCalledWith("temp-1");
-        expect(socket.emit).not.toHaveBeenCalled();
+        expect(socket.emit).toHaveBeenCalledWith("message:send", expect.objectContaining({ data: { _id: "message-1" } }));
         expect(mockChat.replaceTempMessage).not.toHaveBeenCalled();
     });
 
