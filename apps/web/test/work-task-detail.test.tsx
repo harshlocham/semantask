@@ -115,6 +115,25 @@ describe("WorkTaskDetailView", () => {
         expect(screen.getByTestId("work-task-timeline")).toHaveTextContent("Approval requested");
     });
 
+    it("says a task made by hand was created manually and offers no source message", async () => {
+        getTask.mockResolvedValue(
+            buildTask({ suggestionId: null, sourceMessageIds: [], executionActions: [], coordinationStatus: "OPEN" })
+        );
+        render(<WorkTaskDetailView taskId="task-1" />);
+
+        expect(await screen.findByTestId("work-task-timeline")).toHaveTextContent("Created manually");
+        expect(screen.getByTestId("work-task-timeline")).not.toHaveTextContent("Suggestion created");
+        expect(screen.queryByTestId("work-task-source")).toBeNull();
+    });
+
+    it("keeps the suggestion line for a task from a suggestion with no actions yet", async () => {
+        getTask.mockResolvedValue(buildTask({ executionActions: [], coordinationStatus: "OPEN" }));
+        render(<WorkTaskDetailView taskId="task-1" />);
+
+        expect(await screen.findByTestId("work-task-timeline")).toHaveTextContent("Suggestion created → Accepted");
+        expect(screen.getByTestId("work-task-source")).toHaveAttribute("href", "/c/conv-1?msg=msg-1");
+    });
+
     it("retries a failed execution through the existing request API", async () => {
         getTask
             .mockResolvedValueOnce(
