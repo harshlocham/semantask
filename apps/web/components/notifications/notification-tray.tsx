@@ -34,8 +34,14 @@ function readPrefs(): NotifyPrefs {
     }
 }
 
+/** Keyed by account, so one person's notifications are gone when they sign out. */
 export function NotificationTray() {
     const { user } = useUser();
+    if (!user?._id) return null;
+    return <AccountNotificationTray key={String(user._id)} />;
+}
+
+function AccountNotificationTray() {
     const [open, setOpen] = useState(false);
     const [items, setItems] = useState<TrayItem[]>([]);
     const [prefs, setPrefs] = useState<NotifyPrefs>({ inApp: true });
@@ -51,16 +57,18 @@ export function NotificationTray() {
             dedupeKey?: string;
         }) => {
             if (!readPrefs().inApp) return;
+            const id = payload.dedupeKey || `${Date.now()}-${payload.subject}`;
+            // The same notification can be sent again; keep only the latest.
             setItems((current) => [
                 {
-                    id: payload.dedupeKey || `${Date.now()}-${payload.subject}`,
+                    id,
                     kind: payload.kind,
                     subject: payload.subject,
                     text: payload.text,
                     entityId: payload.entityId,
                     at: new Date().toISOString(),
                 },
-                ...current,
+                ...current.filter((item) => item.id !== id),
             ].slice(0, 20));
         };
         socket.on(SocketEvents.USER_NOTIFICATION, handler);
@@ -74,8 +82,6 @@ export function NotificationTray() {
         setPrefs(next);
         window.localStorage.setItem(PREFS_KEY, JSON.stringify(next));
     }
-
-    if (!user?._id) return null;
 
     return (
         <div className="relative" data-testid="notification-tray">

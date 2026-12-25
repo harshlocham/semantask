@@ -14,6 +14,7 @@ import { useOfflineStore } from '@/store/offline-store';
 import { useNetworkStatus } from '@/lib/hooks/useNetworkStatus';
 import { useRateLimitHandler } from "@/lib/hooks/useRateLimitHandler";
 import useSocketStore from "@/store/useSocketStore";
+import { accountGeneration } from "@/store/account-generation";
 import { UIMessage } from "@semantask/types";
 import { localCalendarDate, SocketEvents } from "@semantask/types";
 import { useUser } from "@/context/UserContext";
@@ -169,6 +170,7 @@ const MessageInput = () => {
             return;
         }
 
+        const account = accountGeneration();
         try {
             const res = await authenticatedFetch("/api/messages", {
                 method: "POST",
@@ -176,6 +178,8 @@ const MessageInput = () => {
                 body: JSON.stringify({
                     content: tempMessage.content,
                     conversationId: sel,
+                    // A retry can run after someone else signed in; the server then refuses it.
+                    senderId: String(me._id),
                     sentOn: localCalendarDate(new Date(tempMessage.createdAt)),
                     ...(replyToId ? { replyTo: replyToId } : {}),
                 }),
@@ -189,7 +193,10 @@ const MessageInput = () => {
             if (!res.ok) throw new Error("Failed to send message");
             const message = await res.json();
 
+            // Announced even after an account change: it is saved, and the socket
+            // server refuses it from anyone but its author.
             sendMessage(message, conversationMembers);
+            if (accountGeneration() !== account) return;
             updateLastMessage(String(sel), message);
             replaceTempMessage(String(sel), tempId, message);
         } catch (err) {
@@ -202,6 +209,7 @@ const MessageInput = () => {
     const handleImageUpload = async (result: { url?: string; fileId?: string }) => {
         if (!result.url || !me || !sel) return;
 
+        const account = accountGeneration();
         try {
             const res = await authenticatedFetch("/api/messages", {
                 method: "POST",
@@ -217,8 +225,9 @@ const MessageInput = () => {
             if (!res.ok) throw new Error("Failed to send image message");
 
             const message = await res.json();
-            addMessage(String(sel), message);
             sendMessage(message, conversationMembers);
+            if (accountGeneration() !== account) return;
+            addMessage(String(sel), message);
             toast.success("Image sent successfully!");
             setShowImageUpload(false);
         } catch (err) {

@@ -2,10 +2,11 @@
 "use client";
 
 import { ClientUser } from "@semantask/types";
-import { createContext, useContext, useMemo, useEffect, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useMemo, useEffect, useRef, useState } from "react";
 import { isAuthSessionPendingError, isPublicAuthRoute } from "@/lib/utils/auth/client-session";
 import { recordApiTiming } from "@/lib/utils/performance";
 import { getMe } from "@/lib/utils/api";
+import { resetAccountState } from "@/store/reset-account-state";
 import {
     consumeBootstrappedMe,
     ensureAuthReady,
@@ -69,6 +70,8 @@ type UserContextType = {
     usersById: Record<string, ClientUser>;
     error: Error | null;
     refreshUser: () => Promise<ClientUser | null | undefined>;
+    /** Call once the session has ended, before sending the person to the login page. */
+    signedOut: () => void;
     isInitialized: boolean;
 };
 
@@ -79,6 +82,7 @@ const UserContext = createContext<UserContextType>({
     error: null,
     isInitialized: false,
     refreshUser: async () => null,
+    signedOut: () => undefined,
 });
 
 interface UserProviderProps {
@@ -92,10 +96,31 @@ export function UserProvider({ children, initialUser }: UserProviderProps) {
     const [error, setError] = useState<Error | null>(null);
     const [isInitialized, setIsInitialized] = useState(!!initialUser);
     const requestSeq = useRef(0);
+    const lastUserId = useRef<string | null>(initialUser ? String(initialUser._id) : null);
+
+    // Every loaded user goes through here, so another account's data is gone
+    // before anything renders for the new one. A failed load (null) keeps it:
+    // the same person is usually still there.
+    const applyUser = useCallback((next: ClientUser | null) => {
+        const nextId = next ? String(next._id) : null;
+        if (nextId && lastUserId.current && nextId !== lastUserId.current) {
+            resetAccountState();
+        }
+        lastUserId.current = nextId ?? lastUserId.current;
+        setUser(next);
+    }, []);
+
+    const signedOut = useCallback(() => {
+        // Drops the answer to any user request still running.
+        requestSeq.current += 1;
+        resetAccountState();
+        setUser(null);
+        setIsLoading(false);
+    }, []);
 
     useEffect(() => {
         if (initialUser) {
-            setUser(initialUser);
+            applyUser(initialUser);
             setIsInitialized(true);
             setIsLoading(false);
             return;
@@ -118,7 +143,7 @@ export function UserProvider({ children, initialUser }: UserProviderProps) {
                     return;
                 }
 
-                setUser(nextUser);
+                applyUser(nextUser);
                 setIsInitialized(true);
             } catch (err) {
                 if (controller.signal.aborted || (err instanceof DOMException && err.name === "AbortError")) {
@@ -141,7 +166,7 @@ export function UserProvider({ children, initialUser }: UserProviderProps) {
             if (timeoutId) clearTimeout(timeoutId);
             controller.abort();
         };
-    }, [initialUser]);
+    }, [initialUser, applyUser]);
 
     const usersById = useMemo(() => {
         if (!user) return {};
@@ -161,11 +186,16 @@ export function UserProvider({ children, initialUser }: UserProviderProps) {
                 error,
                 isInitialized,
                 refreshUser: async () => {
+                    const requestId = ++requestSeq.current;
                     const refreshed = await fetchCurrentUser({ force: true });
-                    setUser(refreshed);
-                    setIsInitialized(true);
+                    if (requestSeq.current === requestId) {
+                        applyUser(refreshed);
+                        setIsInitialized(true);
+                        setIsLoading(false);
+                    }
                     return refreshed;
                 },
+                signedOut,
             }}
         >
             {children}

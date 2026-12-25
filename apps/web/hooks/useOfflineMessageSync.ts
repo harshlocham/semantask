@@ -5,6 +5,7 @@ import { useOfflineStore } from "@/store/offline-store";
 import { useNetworkStatus } from "./useNetworkStatus";
 import { socket } from "@/lib/socket/socketClient";
 import useChatStore from "@/store/chat-store"; // adjust import path
+import { accountGeneration } from "@/store/account-generation";
 import toast from "react-hot-toast";
 import { localCalendarDate } from "@semantask/types";
 import { authenticatedFetch } from "@/lib/utils/api";
@@ -15,9 +16,11 @@ export function useOfflineMessageSync() {
     const loadQueue = useOfflineStore((s) => s.loadQueue);
     const removeFromQueue = useOfflineStore((s) => s.removeFromQueue);
     const isResending = useRef(false);
+    const [restarts, setRestarts] = useState(0);
     const [socketConnected, setSocketConnected] = useState(socket.connected);
     const replaceTempMessage = useChatStore((s) => s.replaceTempMessage);
     const conversations = useChatStore((s) => s.conversations);
+    const currentUserId = useChatStore((s) => s.currentUserId);
 
     // Load messages from IndexedDB once
     useEffect(() => {
@@ -39,22 +42,29 @@ export function useOfflineMessageSync() {
 
     useEffect(() => {
         if (!isOnline || !socketConnected || isResending.current) return;
-        if (offlineQueue.length === 0) return;
+        // The queue belongs to the browser, not the account. Other people's
+        // messages wait here until they sign in again.
+        const ownMessages = offlineQueue.filter((msg) => msg.senderId === currentUserId);
+        if (ownMessages.length === 0) return;
 
         const resendQueuedMessages = async () => {
             isResending.current = true;
+            const account = accountGeneration();
             console.log("[OfflineSync] Starting queued message resend...");
 
             let sentCount = 0;
             let failedCount = 0;
 
             try {
-                for (const msg of offlineQueue) {
+                for (const msg of ownMessages) {
                     let success = false;
                     let delay = 1000; // start at 1 second
                     const maxRetries = 5;
 
                     for (let attempt = 1; attempt <= maxRetries; attempt++) {
+                        // Someone else may have signed in while this was waiting.
+                        if (accountGeneration() !== account) return;
+
                         try {
                             const res = await authenticatedFetch("/api/messages", {
                                 method: "POST",
@@ -68,6 +78,10 @@ export function useOfflineMessageSync() {
                                     sentOn: msg.sentOn ?? localCalendarDate(new Date(msg.createdAt)),
                                 }),
                             });
+
+                            // Another tab signed in as someone else, so the session is
+                            // no longer the author's. Trying again cannot help.
+                            if (res.status === 409) return;
 
                             if (!res.ok) {
                                 throw new Error("Failed to send message");
@@ -85,11 +99,15 @@ export function useOfflineMessageSync() {
                                     ? msg.conversationMembers
                                     : fallbackMembers;
 
+                            // Announced even after an account change: it is saved, and the
+                            // socket server refuses it from anyone but its author.
                             socket.emit("message:send", {
                                 data: savedMsg,
                                 conversationMembers,
                             });
-                            replaceTempMessage(msg.conversationId, msg.tempId, savedMsg);
+                            if (accountGeneration() === account) {
+                                replaceTempMessage(msg.conversationId, msg.tempId, savedMsg);
+                            }
                             await removeFromQueue(msg.tempId);
 
                             console.log(`[OfflineSync] Sent message ${msg.tempId}`);
@@ -124,9 +142,11 @@ export function useOfflineMessageSync() {
                 }
             } finally {
                 isResending.current = false;
+                // The next account's messages were held back while this ran.
+                if (accountGeneration() !== account) setRestarts((count) => count + 1);
             }
         };
 
         resendQueuedMessages();
-    }, [isOnline, socketConnected, offlineQueue, removeFromQueue, replaceTempMessage, conversations]);
+    }, [isOnline, socketConnected, offlineQueue, currentUserId, removeFromQueue, replaceTempMessage, conversations, restarts]);
 }

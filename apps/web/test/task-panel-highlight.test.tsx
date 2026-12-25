@@ -3,7 +3,7 @@
  */
 import React from "react";
 import { beforeEach, describe, expect, it, jest } from "@jest/globals";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { TaskRecord } from "@semantask/types";
 
 const mockTaskSearch = { value: "task=task-1" };
@@ -43,6 +43,8 @@ jest.mock("@/hooks/socketClient", () => ({
 }));
 
 import TaskPanel from "@/components/chat/task-panel";
+import { resetAccountState } from "@/store/reset-account-state";
+import useTaskStore from "@/store/task-store";
 
 function buildTask(overrides: Partial<TaskRecord> = {}): TaskRecord {
     return {
@@ -190,6 +192,29 @@ describe("TaskPanel deep links", () => {
         fireEvent.keyDown(screen.getByRole("textbox", { name: "Task description" }), { key: "Enter" });
 
         expect(authenticatedFetch).not.toHaveBeenCalledWith("/api/tasks", expect.objectContaining({ method: "POST" }));
+    });
+
+    it.each([
+        ["loaded", "/api/tasks?conversationId=conv-1", () => undefined, [buildTask()]],
+        ["created", "/api/tasks", () => {
+            fireEvent.change(screen.getByRole("textbox", { name: "Task title" }), { target: { value: "Follow up" } });
+            fireEvent.keyDown(screen.getByRole("textbox", { name: "Task title" }), { key: "Enter" });
+        }, buildTask()],
+    ])("drops tasks %s after the account changed", async (_case, slowUrl, start, body) => {
+        let answer: (response: unknown) => void = () => undefined;
+        authenticatedFetch.mockImplementation((url: unknown) => (
+            url === slowUrl
+                ? new Promise((resolve) => { answer = resolve; })
+                : Promise.resolve({ ok: true, json: async () => [] })
+        ));
+        render(React.createElement(TaskPanel, { conversationId: "conv-1" }));
+        await act(async () => { start(); });
+        expect(authenticatedFetch.mock.calls.some(([url]) => url === slowUrl)).toBe(true);
+
+        act(() => resetAccountState());
+        await act(async () => answer({ ok: true, json: async () => body }));
+
+        expect(useTaskStore.getState()).toEqual(useTaskStore.getInitialState());
     });
 
     it("opens below the desktop breakpoint when the work control asks for the drawer", async () => {

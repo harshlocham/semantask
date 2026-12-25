@@ -3,7 +3,7 @@
  */
 import React from "react";
 import { beforeEach, describe, expect, it, jest } from "@jest/globals";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { WorkspaceShell } from "@/components/shell/workspace-shell";
 
 var mockPathname = "/inbox";
@@ -12,9 +12,23 @@ var mockOrgs: Array<{ id: string; name: string; role: string }> = [];
 var mockSuggestionTotal: number | undefined;
 var mockApprovalLength: number | undefined;
 
+var mockPush = jest.fn();
+var mockSignedOut = jest.fn();
+var mockDisconnect = jest.fn();
+var mockToastError = jest.fn();
+var mockFetch = jest.fn<(url: string, init?: unknown) => Promise<unknown>>();
+
 jest.mock("next/navigation", () => ({
     usePathname: () => mockPathname,
-    useRouter: () => ({ push: jest.fn() }),
+    useRouter: () => ({ push: (path: string) => mockPush(path) }),
+}));
+
+jest.mock("@/context/UserContext", () => ({
+    useUser: () => ({ user: null, signedOut: () => mockSignedOut() }),
+}));
+
+jest.mock("@/lib/utils/api", () => ({
+    authenticatedFetch: (url: string, init?: unknown) => mockFetch(url, init),
 }));
 
 jest.mock("@/hooks/useActiveOrganizationId", () => ({
@@ -56,8 +70,10 @@ jest.mock("@/components/home/userProfile", () => ({
 }));
 
 jest.mock("@/lib/socket/socketClient", () => ({
-    getSocket: () => ({ connected: false, disconnect: jest.fn() }),
+    getSocket: () => ({ connected: true, disconnect: () => mockDisconnect() }),
 }));
+
+jest.mock("sonner", () => ({ toast: { error: (text: string) => mockToastError(text) } }));
 
 function renderShell(flags?: { boardEnabled?: boolean; dashboardEnabled?: boolean }) {
     return render(
@@ -72,6 +88,7 @@ function renderShell(flags?: { boardEnabled?: boolean; dashboardEnabled?: boolea
 
 describe("WorkspaceShell", () => {
     beforeEach(() => {
+        jest.clearAllMocks();
         mockPathname = "/inbox";
         mockOrganizationId = null;
         mockOrgs = [];
@@ -143,6 +160,33 @@ describe("WorkspaceShell", () => {
         renderShell();
         expect(screen.queryByTestId("nav-suggestion-count")).toBeNull();
         expect(screen.queryByTestId("nav-approval-count")).toBeNull();
+    });
+
+    it("clears the account's data when logging out", async () => {
+        mockFetch.mockResolvedValue({ ok: true });
+        renderShell();
+        fireEvent.click(screen.getAllByRole("button", { name: "Log out" })[0]);
+
+        await waitFor(() => expect(mockPush).toHaveBeenCalledWith("/login"));
+        expect(mockFetch).toHaveBeenCalledWith("/api/auth/logout", { method: "POST" });
+        expect(mockSignedOut).toHaveBeenCalledTimes(1);
+        expect(mockDisconnect).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+        ["the server refuses it", () => Promise.resolve({ ok: false, status: 429 })],
+        ["the request fails", () => Promise.reject(new TypeError("Failed to fetch"))],
+    ])("stays signed in and says so when %s", async (_case, answer) => {
+        const consoleError = jest.spyOn(console, "error").mockImplementation(() => undefined);
+        mockFetch.mockImplementation(answer);
+        renderShell();
+        fireEvent.click(screen.getAllByRole("button", { name: "Log out" })[0]);
+
+        await waitFor(() => expect(mockToastError).toHaveBeenCalledTimes(1));
+        expect(mockSignedOut).not.toHaveBeenCalled();
+        expect(mockDisconnect).not.toHaveBeenCalled();
+        expect(mockPush).not.toHaveBeenCalled();
+        consoleError.mockRestore();
     });
 
     it("opens the same links from the mobile navigation button", () => {

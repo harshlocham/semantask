@@ -10,6 +10,7 @@ import { getSocket } from "@/hooks/socketClient";
 import { useTaskExecution } from "@/hooks/useTaskExecution";
 import { useDeepLinkScroll } from "@/hooks/useDeepLinkScroll";
 import useTaskStore from "@/store/task-store";
+import { accountGeneration } from "@/store/account-generation";
 import { Button } from "@/components/ui/button";
 import { Check, ListChecks, Loader2 } from "lucide-react";
 import { taskHref } from "@/lib/work-links";
@@ -477,10 +478,12 @@ export default function TaskPanel({
             if (!opts?.silent) {
                 setLoading(true);
             }
+            const account = accountGeneration();
             try {
                 const response = await authenticatedFetch(`/api/tasks?conversationId=${conversationId}`);
                 if (!response.ok) return;
                 const payload = (await response.json()) as TaskRecord[];
+                if (accountGeneration() !== account) return;
                 setConversationTasks(conversationId, payload);
             } catch (error) {
                 console.error("Failed to load tasks", error);
@@ -516,6 +519,7 @@ export default function TaskPanel({
 
         creatingTask.current = true;
         setCreating(true);
+        const account = accountGeneration();
         try {
             const response = await authenticatedFetch("/api/tasks", {
                 method: "POST",
@@ -531,6 +535,7 @@ export default function TaskPanel({
             }
 
             const created = (await response.json()) as TaskRecord;
+            if (accountGeneration() !== account) return;
             upsertTask(created);
             setNewTaskTitle("");
             setNewTaskDescription("");
@@ -543,6 +548,7 @@ export default function TaskPanel({
     };
 
     const updateBoardStatus = async (taskId: string, boardStatus: BoardStatus) => {
+        const account = accountGeneration();
         try {
             const response = await authenticatedFetch(`/api/tasks/${taskId}`, {
                 method: "PATCH",
@@ -553,6 +559,7 @@ export default function TaskPanel({
             }
 
             const updated = (await response.json()) as TaskRecord;
+            if (accountGeneration() !== account) return;
             upsertTask(updated);
         } catch (error) {
             console.error("Failed to update task", error);
@@ -560,6 +567,7 @@ export default function TaskPanel({
     };
 
     const cancelTask = async (taskId: string) => {
+        const account = accountGeneration();
         try {
             const response = await authenticatedFetch(`/api/tasks/${taskId}/cancel`, {
                 method: "POST",
@@ -574,6 +582,7 @@ export default function TaskPanel({
             }
 
             const updated = (await response.json()) as TaskRecord;
+            if (accountGeneration() !== account) return;
             upsertTask(updated);
         } catch (error) {
             console.error("Failed to cancel task", error);

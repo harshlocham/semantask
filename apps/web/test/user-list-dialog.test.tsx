@@ -3,7 +3,7 @@
  */
 import React from "react";
 import { beforeEach, describe, expect, it, jest } from "@jest/globals";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 
 const searchComposeDirectory = jest.fn();
 const createConversation = jest.fn();
@@ -61,6 +61,7 @@ jest.mock("@/lib/utils/api", () => ({
 }));
 
 import UserListDialog from "@/components/home/dialogs/user-list-dialog";
+import { startNewAccountGeneration } from "@/store/account-generation";
 
 const bob = {
     id: "507f1f77bcf86cd799439012",
@@ -200,6 +201,20 @@ describe("UserListDialog", () => {
                 })
             );
         });
+    });
+
+    it("does not open the conversation when the account changed before it was created", async () => {
+        let answer: (id: string) => void = () => undefined;
+        createConversation.mockReturnValue(new Promise((resolve) => { answer = resolve as typeof answer; }));
+        renderDialog();
+        fireEvent.click(await screen.findByText("Bob", { exact: true }));
+        fireEvent.click(screen.getByRole("button", { name: "Create" }));
+        await waitFor(() => expect(createConversation).toHaveBeenCalled());
+
+        startNewAccountGeneration();
+        await act(async () => answer("507f1f77bcf86cd799439030"));
+
+        expect(setSelectedConversation).not.toHaveBeenCalled();
     });
 
     it("reveals the group composer after two people are selected", async () => {

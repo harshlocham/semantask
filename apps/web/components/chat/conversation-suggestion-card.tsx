@@ -11,6 +11,7 @@ import { Label } from "@/components/ui/label";
 import { useUser } from "@/context/UserContext";
 import useChatStore from "@/store/chat-store";
 import useTaskStore from "@/store/task-store";
+import { accountGeneration } from "@/store/account-generation";
 import useWorkSuggestionStore from "@/store/work-suggestion-store";
 import { PriorityBadge } from "@/components/work-suggestions/priority-badge";
 import {
@@ -83,8 +84,10 @@ export function ConversationSuggestionCard({
     async function accept(values: SuggestionReviewValues) {
         setPending("accept");
         setError(null);
+        const account = accountGeneration();
         try {
             const result = await acceptWorkSuggestionApi(suggestion._id, values);
+            if (accountGeneration() !== account) return;
             // A socket update can arrive before this response; keep the newer task.
             const stored = useTaskStore.getState().tasksById[result.task._id];
             if (!stored?.createdBy || stored.version <= result.task.version) {
@@ -106,8 +109,10 @@ export function ConversationSuggestionCard({
         if (!trimmed) return;
         setPending("dismiss");
         setError(null);
+        const account = accountGeneration();
         try {
             const result = await dismissWorkSuggestionApi(suggestion._id, trimmed);
+            if (accountGeneration() !== account) return;
             applySuggestion(suggestion.conversationId, result);
         } catch (dismissError) {
             setError(dismissError instanceof Error ? dismissError.message : "Dismiss failed");
