@@ -18,6 +18,7 @@ import {
     canManageMembers,
     getMembership,
 } from "@semantask/services/organization.service";
+import { resolveConversationLabels } from "@semantask/services/conversation-label.service";
 import { Conversation } from "@/models/Conversation";
 import TaskModel from "@/models/Task";
 
@@ -31,11 +32,33 @@ const decisionSchema = z.object({
     parameters: z.record(z.string(), z.unknown()).optional(),
 });
 
-function serializeTaskAction(action: Awaited<ReturnType<typeof getPendingApprovalTaskActions>>[number]) {
+type PendingTaskAction = Awaited<ReturnType<typeof getPendingApprovalTaskActions>>[number];
+
+type ApprovalNames = {
+    taskTitles: Map<string, string>;
+    conversationLabels: Map<string, string>;
+};
+
+/**
+ * What a reviewer's client needs to tell a request apart and decide it. The
+ * task's title and the conversation's label stand in for raw ids, and the
+ * policy reasons and the Allow AI tools flag are read from the stored patch,
+ * which stays on the server with the idempotency key.
+ */
+function serializeTaskAction(action: PendingTaskAction, names: ApprovalNames) {
+    const taskId = action.taskId.toString();
+    const conversationId = action.conversationId.toString();
+    const after = asRecord(asRecord(action.patch).after);
+    const policyDecision =
+        after.policyDecision && typeof after.policyDecision === "object"
+            ? asRecord(after.policyDecision)
+            : null;
     return {
         _id: action._id.toString(),
-        taskId: action.taskId.toString(),
-        conversationId: action.conversationId.toString(),
+        taskId,
+        taskTitle: names.taskTitles.get(taskId) ?? null,
+        conversationId,
+        conversationLabel: names.conversationLabels.get(conversationId) ?? null,
         actorType: action.actorType,
         actorId: action.actorId ? action.actorId.toString() : null,
         actionType: action.actionType,
@@ -45,11 +68,36 @@ function serializeTaskAction(action: Awaited<ReturnType<typeof getPendingApprova
         executionState: action.executionState ?? null,
         summary: action.summary ?? null,
         error: action.error ?? null,
-        patch: action.patch,
+        agentRun: after.explicitManagerRequest === true,
+        policyReasons: policyDecision
+            ? (Array.isArray(policyDecision.reasons) ? policyDecision.reasons : []).filter(
+                  (entry): entry is string => typeof entry === "string"
+              )
+            : null,
         reason: action.reason,
-        idempotencyKey: action.idempotencyKey,
         createdAt: action.createdAt.toISOString(),
     };
+}
+
+/** Serialize approvals with their task titles and conversation labels, as `viewerId` sees them. */
+async function serializeTaskActions(actions: PendingTaskAction[], viewerId: string) {
+    const taskIds = Array.from(new Set(actions.map((action) => action.taskId.toString())));
+    const [conversationLabels, tasks] = await Promise.all([
+        resolveConversationLabels(
+            actions.map((action) => action.conversationId.toString()),
+            viewerId
+        ),
+        taskIds.length > 0
+            ? TaskModel.find({ _id: { $in: taskIds } })
+                  .select("title")
+                  .lean<Array<{ _id: { toString(): string }; title?: string }>>()
+            : Promise.resolve([]),
+    ]);
+    const taskTitles = new Map<string, string>();
+    for (const task of tasks) {
+        if (task.title) taskTitles.set(task._id.toString(), task.title);
+    }
+    return actions.map((action) => serializeTaskAction(action, { taskTitles, conversationLabels }));
 }
 
 /** Canonical JSON (sorted keys, undefined dropped) so equal values compare equal. */
@@ -115,7 +163,10 @@ export async function GET(req: NextRequest) {
     try {
         if (isPlatformAdmin && !conversationId && !organizationId) {
             const actions = await getPendingApprovalTaskActions();
-            return NextResponse.json({ approvals: actions.map(serializeTaskAction) }, { status: 200 });
+            return NextResponse.json(
+                { approvals: await serializeTaskActions(actions, guard.user.id) },
+                { status: 200 }
+            );
         }
 
         if (conversationId) {
@@ -129,7 +180,10 @@ export async function GET(req: NextRequest) {
                 { userRole: guard.user.role, allowAdminBypass: true }
             );
             const actions = await getPendingApprovalTaskActions(conversationId);
-            return NextResponse.json({ approvals: actions.map(serializeTaskAction) }, { status: 200 });
+            return NextResponse.json(
+                { approvals: await serializeTaskActions(actions, guard.user.id) },
+                { status: 200 }
+            );
         }
 
         if (organizationId) {
@@ -142,7 +196,10 @@ export async function GET(req: NextRequest) {
             }
 
             const actions = await getPendingApprovalTaskActionsForOrganization(organizationId);
-            return NextResponse.json({ approvals: actions.map(serializeTaskAction) }, { status: 200 });
+            return NextResponse.json(
+                { approvals: await serializeTaskActions(actions, guard.user.id) },
+                { status: 200 }
+            );
         }
 
         return NextResponse.json(
@@ -219,7 +276,10 @@ export async function POST(req: NextRequest) {
                 reason: `${action.reason}${rejectNote ? ` | reviewer: ${rejectNote}` : ""}`,
             });
 
-            return NextResponse.json({ approval: updated ? serializeTaskAction(updated) : null }, { status: 200 });
+            return NextResponse.json(
+            { approval: updated ? (await serializeTaskActions([updated], guard.user.id))[0] : null },
+            { status: 200 }
+        );
         }
 
         const patchAfter = asRecord(action.patch?.after);
@@ -282,6 +342,9 @@ export async function POST(req: NextRequest) {
             },
         });
 
-        return NextResponse.json({ approval: updated ? serializeTaskAction(updated) : null }, { status: 200 });
+        return NextResponse.json(
+            { approval: updated ? (await serializeTaskActions([updated], guard.user.id))[0] : null },
+            { status: 200 }
+        );
     });
 }

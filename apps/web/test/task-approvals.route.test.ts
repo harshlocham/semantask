@@ -50,7 +50,16 @@ jest.mock("@/models/Task", () => ({
     __esModule: true,
     default: {
         findById: jest.fn(),
+        find: jest.fn(() => ({
+            select: () => ({
+                lean: () => Promise.resolve([{ _id: { toString: () => "task-1" }, title: "Send the Q3 report" }]),
+            }),
+        })),
     },
+}));
+
+jest.mock("@semantask/services/conversation-label.service", () => ({
+    resolveConversationLabels: jest.fn(async () => new Map([["conv-1", "Dave"]])),
 }));
 
 import { requireAuthUser } from "@/lib/utils/auth/requireAuthUser";
@@ -127,6 +136,44 @@ describe("GET /api/task-approvals", () => {
         expect(response.status).toBe(200);
         const body = await response.json();
         expect(body.approvals).toHaveLength(1);
+    });
+
+    it("names the task and conversation, and leaves out server bookkeeping", async () => {
+        (requireAuthUser as jest.Mock).mockResolvedValue({ user: adminUser, response: null });
+        (getPendingApprovalTaskActions as jest.Mock).mockResolvedValue([pendingAction()]);
+
+        const response = await GET(new Request("http://localhost/api/task-approvals") as never);
+        const [approval] = (await response.json()).approvals;
+
+        expect(approval).toMatchObject({
+            taskTitle: "Send the Q3 report",
+            conversationLabel: "Dave",
+            agentRun: false,
+            policyReasons: ["require_approval"],
+        });
+        expect(approval).not.toHaveProperty("patch");
+        expect(approval).not.toHaveProperty("idempotencyKey");
+    });
+
+    it("leaves the names null when the task or conversation is gone", async () => {
+        (requireAuthUser as jest.Mock).mockResolvedValue({ user: adminUser, response: null });
+        (getPendingApprovalTaskActions as jest.Mock).mockResolvedValue([
+            pendingAction({
+                taskId: { toString: () => "task-gone" },
+                conversationId: { toString: () => "conv-gone" },
+                patch: { before: null, after: { explicitManagerRequest: true } },
+            }),
+        ]);
+
+        const response = await GET(new Request("http://localhost/api/task-approvals") as never);
+        const [approval] = (await response.json()).approvals;
+
+        expect(approval).toMatchObject({
+            taskTitle: null,
+            conversationLabel: null,
+            agentRun: true,
+            policyReasons: null,
+        });
     });
 
     it("requires scope for non-admin and allows org manager", async () => {

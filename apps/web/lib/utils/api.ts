@@ -61,7 +61,11 @@ export type AdminAuthEventsResponse = {
 export type TaskApprovalRecord = {
     _id: string;
     taskId: string;
+    /** Null when the task is gone. */
+    taskTitle: string | null;
     conversationId: string;
+    /** The conversation as the viewer sees it named; null when it is gone. */
+    conversationLabel: string | null;
     actorType: "user" | "agent" | "system";
     actorId: string | null;
     actionType: string;
@@ -71,12 +75,11 @@ export type TaskApprovalRecord = {
     executionState: string | null;
     summary: string | null;
     error: string | null;
-    patch: {
-        before: unknown | null;
-        after: unknown | null;
-    };
+    /** An "Allow AI tools" request: approving it starts an agent run. */
+    agentRun: boolean;
+    /** Why policy asked for approval; null when the request carries no policy decision. */
+    policyReasons: string[] | null;
     reason: string;
-    idempotencyKey: string;
     createdAt: string;
 };
 

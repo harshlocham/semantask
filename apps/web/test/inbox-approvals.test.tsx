@@ -43,7 +43,9 @@ function buildApproval(overrides: Partial<TaskApprovalRecord> = {}): TaskApprova
     return {
         _id: "action-1",
         taskId: "task-1",
+        taskTitle: "Welcome the new hire",
         conversationId: "conv-1",
+        conversationLabel: "Dave",
         actorType: "agent",
         actorId: "actor-1",
         actionType: "send_email",
@@ -53,16 +55,9 @@ function buildApproval(overrides: Partial<TaskApprovalRecord> = {}): TaskApprova
         executionState: "approval_pending",
         summary: "Send welcome email",
         error: null,
-        patch: {
-            before: null,
-            after: {
-                policyDecision: {
-                    reasons: ["Tool requires manager approval"],
-                },
-            },
-        },
+        agentRun: false,
+        policyReasons: ["Tool requires manager approval"],
         reason: "",
-        idempotencyKey: "idem-1",
         createdAt: "2026-08-08T10:00:00.000Z",
         ...overrides,
     };
@@ -141,6 +136,24 @@ describe("InboxApprovalsView", () => {
         });
     });
 
+    it("names the task and the conversation on each card", async () => {
+        getTaskApprovals.mockResolvedValue({
+            approvals: [
+                buildApproval(),
+                buildApproval({ _id: "action-2", taskId: "task-2", taskTitle: null, conversationLabel: null }),
+            ],
+        });
+
+        renderWithQuery(<InboxApprovalsView />);
+
+        const tasks = await screen.findAllByTestId("inbox-approvals-task");
+        expect(tasks.map((link) => link.textContent)).toEqual(["Welcome the new hire", "Open task"]);
+        expect(screen.getAllByTestId("inbox-approvals-conversation-link").map((link) => link.textContent)).toEqual([
+            "Dave",
+            "Open conversation",
+        ]);
+    });
+
     it("hides the parameter editor on an Allow AI tools request and approves without parameters", async () => {
         getTaskApprovals.mockResolvedValue({
             approvals: [
@@ -148,10 +161,8 @@ describe("InboxApprovalsView", () => {
                     actionType: "none",
                     toolName: "none",
                     parameters: { titleHint: "Ship it", source: "explicit-manager-request" },
-                    patch: {
-                        before: null,
-                        after: { source: "explicit-manager-request", explicitManagerRequest: true },
-                    },
+                    agentRun: true,
+                    policyReasons: null,
                 }),
             ],
         });
