@@ -61,7 +61,11 @@ export type AdminAuthEventsResponse = {
 export type TaskApprovalRecord = {
     _id: string;
     taskId: string;
+    /** Null when the task is gone or its title could not be loaded. */
+    taskTitle: string | null;
     conversationId: string;
+    /** The conversation as the viewer sees it named; null when it is gone or could not be loaded. */
+    conversationLabel: string | null;
     actorType: "user" | "agent" | "system";
     actorId: string | null;
     actionType: string;
@@ -71,14 +75,19 @@ export type TaskApprovalRecord = {
     executionState: string | null;
     summary: string | null;
     error: string | null;
-    patch: {
-        before: unknown | null;
-        after: unknown | null;
-    };
+    /** An "Allow AI tools" request: approving it starts an agent run. */
+    agentRun: boolean;
+    /** Why policy asked for approval; null when the request carries no policy decision. */
+    policyReasons: string[] | null;
     reason: string;
-    idempotencyKey: string;
     createdAt: string;
 };
+
+/** The action `POST /api/tasks/:id/request-execution` returns, without the names the approvals API adds. */
+export type RequestedTaskAction = Omit<
+    TaskApprovalRecord,
+    "taskTitle" | "conversationLabel" | "agentRun" | "policyReasons"
+>;
 
 export type TaskApprovalsResponse = {
     approvals: TaskApprovalRecord[];
@@ -474,7 +483,7 @@ export async function requestTaskExecutionApi(
     taskId: string,
     input?: { reason?: string }
 ): Promise<{
-    taskAction: TaskApprovalRecord;
+    taskAction: RequestedTaskAction;
     enqueued: boolean;
     alreadyPending: boolean;
 }> {
@@ -489,7 +498,7 @@ export async function requestTaskExecutionApi(
     const payload = parseAuthPayload(rawText) as ApiErrorPayload & {
         success?: boolean;
         data?: {
-            taskAction: TaskApprovalRecord;
+            taskAction: RequestedTaskAction;
             enqueued: boolean;
             alreadyPending: boolean;
         };

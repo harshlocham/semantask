@@ -18,19 +18,9 @@ function formatTimestamp(iso: string) {
 }
 
 function getPolicySummary(item: TaskApprovalRecord) {
-    const after = item.patch?.after as Record<string, unknown> | null;
-    const policyDecision = after && typeof after.policyDecision === "object"
-        ? (after.policyDecision as Record<string, unknown>)
-        : null;
-
-    if (!policyDecision) return "No policy details available.";
-
-    const reasons = Array.isArray(policyDecision.reasons)
-        ? policyDecision.reasons.filter((entry): entry is string => typeof entry === "string")
-        : [];
-
-    if (reasons.length === 0) return "Approval required by policy.";
-    return reasons.join(" ");
+    if (!item.policyReasons) return "No policy details available.";
+    if (item.policyReasons.length === 0) return "Approval required by policy.";
+    return item.policyReasons.join(" ");
 }
 
 export default function AdminTaskApprovalsPage() {
@@ -185,8 +175,10 @@ export default function AdminTaskApprovalsPage() {
                                 <div className="flex flex-wrap items-start justify-between gap-3">
                                     <div className="space-y-1">
                                         <p className="text-sm font-semibold">{item.actionType}</p>
-                                        <p className="text-xs text-muted-foreground">Task {item.taskId}</p>
-                                        <p className="text-xs text-muted-foreground">Conversation {item.conversationId}</p>
+                                        <p className="text-xs text-muted-foreground">Task: {item.taskTitle ?? item.taskId}</p>
+                                        <p className="text-xs text-muted-foreground">
+                                            Conversation: {item.conversationLabel ?? item.conversationId}
+                                        </p>
                                         <p className="text-xs text-muted-foreground">Requested {formatTimestamp(item.createdAt)}</p>
                                     </div>
                                     <div className="flex gap-2">

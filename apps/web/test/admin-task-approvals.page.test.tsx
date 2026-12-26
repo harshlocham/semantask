@@ -59,7 +59,9 @@ describe("AdminTaskApprovalsPage", () => {
         const approval = (id: string, conversationId: string) => ({
             _id: id,
             taskId: `task-${id}`,
+            taskTitle: null,
             conversationId,
+            conversationLabel: null,
             actorType: "agent",
             actorId: null,
             actionType: "tool_call",
@@ -69,9 +71,9 @@ describe("AdminTaskApprovalsPage", () => {
             executionState: "approval_pending",
             summary: null,
             error: null,
-            patch: { before: null, after: null },
+            agentRun: false,
+            policyReasons: null,
             reason: "Approval required",
-            idempotencyKey: `idem-${id}`,
             createdAt: "2026-08-08T10:00:00.000Z",
         });
         let resolveFirst: (value: unknown) => void = () => undefined;
@@ -95,15 +97,15 @@ describe("AdminTaskApprovalsPage", () => {
         fireEvent.change(input, { target: { value: FIRST } });
         await waitFor(() => expect(getTaskApprovals).toHaveBeenCalledTimes(2));
         fireEvent.change(input, { target: { value: SECOND } });
-        expect(await screen.findByText(`Conversation ${SECOND}`)).toBeInTheDocument();
+        expect(await screen.findByText(`Conversation: ${SECOND}`)).toBeInTheDocument();
 
         await act(async () => {
             resolveFirst({ approvals: [approval("a1", FIRST)] });
             await new Promise((resolve) => setTimeout(resolve, 20));
         });
 
-        expect(screen.getByText(`Conversation ${SECOND}`)).toBeInTheDocument();
-        expect(screen.queryByText(`Conversation ${FIRST}`)).not.toBeInTheDocument();
+        expect(screen.getByText(`Conversation: ${SECOND}`)).toBeInTheDocument();
+        expect(screen.queryByText(`Conversation: ${FIRST}`)).not.toBeInTheDocument();
         expect(screen.getByText("Pending Requests (1)")).toBeInTheDocument();
     });
 
@@ -113,7 +115,9 @@ describe("AdminTaskApprovalsPage", () => {
         const approval = (id: string, conversationId: string) => ({
             _id: id,
             taskId: `task-${id}`,
+            taskTitle: null,
             conversationId,
+            conversationLabel: null,
             actorType: "agent",
             actorId: null,
             actionType: "tool_call",
@@ -123,9 +127,9 @@ describe("AdminTaskApprovalsPage", () => {
             executionState: "approval_pending",
             summary: null,
             error: null,
-            patch: { before: null, after: null },
+            agentRun: false,
+            policyReasons: null,
             reason: "Approval required",
-            idempotencyKey: `idem-${id}`,
             createdAt: "2026-08-08T10:00:00.000Z",
         });
         getTaskApprovals.mockImplementation((options: unknown) => {
@@ -149,13 +153,13 @@ describe("AdminTaskApprovalsPage", () => {
         render(<AdminTaskApprovalsPage />);
         const input = screen.getByPlaceholderText("Filter by conversation");
         fireEvent.change(input, { target: { value: FIRST } });
-        expect(await screen.findByText(`Conversation ${FIRST}`)).toBeInTheDocument();
+        expect(await screen.findByText(`Conversation: ${FIRST}`)).toBeInTheDocument();
 
         fireEvent.click(screen.getByRole("button", { name: "Approve" }));
         await waitFor(() => expect(decideTaskApproval).toHaveBeenCalledTimes(1));
 
         fireEvent.change(input, { target: { value: SECOND } });
-        expect(await screen.findByText(`Conversation ${SECOND}`)).toBeInTheDocument();
+        expect(await screen.findByText(`Conversation: ${SECOND}`)).toBeInTheDocument();
 
         await act(async () => {
             finishDecision({});
@@ -163,7 +167,7 @@ describe("AdminTaskApprovalsPage", () => {
         });
 
         expect(getTaskApprovals).toHaveBeenLastCalledWith({ conversationId: SECOND });
-        expect(screen.getByText(`Conversation ${SECOND}`)).toBeInTheDocument();
-        expect(screen.queryByText(`Conversation ${FIRST}`)).not.toBeInTheDocument();
+        expect(screen.getByText(`Conversation: ${SECOND}`)).toBeInTheDocument();
+        expect(screen.queryByText(`Conversation: ${FIRST}`)).not.toBeInTheDocument();
     });
 });

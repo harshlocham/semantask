@@ -50,14 +50,7 @@ function asStringList(value: unknown): string[] {
 
 /** An "Allow AI tools" request: approving it starts an agent run that plans its own calls. */
 function isAgentRunApproval(item: TaskApprovalRecord): boolean {
-    const after = item.patch && typeof item.patch === "object"
-        ? (item.patch as { after?: unknown }).after
-        : null;
-    return Boolean(
-        after
-        && typeof after === "object"
-        && (after as Record<string, unknown>).explicitManagerRequest === true
-    );
+    return item.agentRun;
 }
 
 const PREVIEW_CLASS =
@@ -121,20 +114,9 @@ function stateLabel(state: string | null) {
 }
 
 function getPolicySummary(item: TaskApprovalRecord) {
-    const after = item.patch?.after as Record<string, unknown> | null;
-    const policyDecision =
-        after && typeof after.policyDecision === "object"
-            ? (after.policyDecision as Record<string, unknown>)
-            : null;
-
-    if (!policyDecision) return "No policy details available.";
-
-    const reasons = Array.isArray(policyDecision.reasons)
-        ? policyDecision.reasons.filter((entry): entry is string => typeof entry === "string")
-        : [];
-
-    if (reasons.length === 0) return "Approval required by policy.";
-    return reasons.join(" ");
+    if (!item.policyReasons) return "No policy details available.";
+    if (item.policyReasons.length === 0) return "Approval required by policy.";
+    return item.policyReasons.join(" ");
 }
 
 export function InboxApprovalsView() {
@@ -399,14 +381,15 @@ export function InboxApprovalsView() {
                                                 className="font-medium text-foreground hover:underline"
                                                 data-testid="inbox-approvals-task"
                                             >
-                                                Open task
+                                                {item.taskTitle ?? "Open task"}
                                             </Link>
                                             <span aria-hidden="true">·</span>
                                             <Link
                                                 href={conversationMessageHref(item.conversationId)}
                                                 className="hover:text-foreground hover:underline"
+                                                data-testid="inbox-approvals-conversation-link"
                                             >
-                                                Open conversation
+                                                {item.conversationLabel ?? "Open conversation"}
                                             </Link>
                                         </p>
                                         <p className="text-xs text-muted-foreground" data-testid="approval-actor">

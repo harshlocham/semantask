@@ -50,7 +50,16 @@ jest.mock("@/models/Task", () => ({
     __esModule: true,
     default: {
         findById: jest.fn(),
+        find: jest.fn(() => ({
+            select: () => ({
+                lean: () => Promise.resolve([{ _id: { toString: () => "task-1" }, title: "Send the Q3 report" }]),
+            }),
+        })),
     },
+}));
+
+jest.mock("@semantask/services/conversation-label.service", () => ({
+    resolveConversationLabels: jest.fn(async () => new Map([["conv-1", "Dave"]])),
 }));
 
 import { requireAuthUser } from "@/lib/utils/auth/requireAuthUser";
@@ -66,7 +75,9 @@ import {
     assertCanDecideTaskExecutionApproval,
 } from "@semantask/services/authorization.service";
 import { getMembership } from "@semantask/services/organization.service";
+import { resolveConversationLabels } from "@semantask/services/conversation-label.service";
 import { Conversation } from "@/models/Conversation";
+import TaskModel from "@/models/Task";
 import { GET, POST } from "../app/api/task-approvals/route";
 
 const adminUser = {
@@ -103,6 +114,15 @@ function pendingAction(overrides: Record<string, unknown> = {}) {
     };
 }
 
+/** Make the next title and label lookups fail, as a database blip would. */
+function failNameLookups() {
+    (TaskModel.find as jest.Mock).mockReturnValueOnce({
+        select: () => ({ lean: () => Promise.reject(new Error("titles down")) }),
+    });
+    (resolveConversationLabels as jest.Mock).mockRejectedValueOnce(new Error("labels down"));
+    return jest.spyOn(console, "error").mockImplementation(() => undefined);
+}
+
 describe("GET /api/task-approvals", () => {
     beforeEach(() => {
         jest.clearAllMocks();
@@ -127,6 +147,71 @@ describe("GET /api/task-approvals", () => {
         expect(response.status).toBe(200);
         const body = await response.json();
         expect(body.approvals).toHaveLength(1);
+    });
+
+    it("names the task and conversation, and leaves out server bookkeeping", async () => {
+        (requireAuthUser as jest.Mock).mockResolvedValue({ user: adminUser, response: null });
+        (getPendingApprovalTaskActions as jest.Mock).mockResolvedValue([pendingAction()]);
+
+        const response = await GET(new Request("http://localhost/api/task-approvals") as never);
+        const [approval] = (await response.json()).approvals;
+
+        expect(approval).toMatchObject({
+            taskTitle: "Send the Q3 report",
+            conversationLabel: "Dave",
+            agentRun: false,
+            policyReasons: ["require_approval"],
+        });
+        expect(approval).not.toHaveProperty("patch");
+        expect(approval).not.toHaveProperty("idempotencyKey");
+    });
+
+    it("leaves the names null when the task or conversation is gone", async () => {
+        (requireAuthUser as jest.Mock).mockResolvedValue({ user: adminUser, response: null });
+        (getPendingApprovalTaskActions as jest.Mock).mockResolvedValue([
+            pendingAction({
+                taskId: { toString: () => "task-gone" },
+                conversationId: { toString: () => "conv-gone" },
+                patch: { before: null, after: { explicitManagerRequest: true } },
+            }),
+        ]);
+
+        const response = await GET(new Request("http://localhost/api/task-approvals") as never);
+        const [approval] = (await response.json()).approvals;
+
+        expect(approval).toMatchObject({
+            taskTitle: null,
+            conversationLabel: null,
+            agentRun: true,
+            policyReasons: null,
+        });
+    });
+
+    it("still lists the approvals when the names cannot be loaded", async () => {
+        (requireAuthUser as jest.Mock).mockResolvedValue({ user: adminUser, response: null });
+        (getPendingApprovalTaskActions as jest.Mock).mockResolvedValue([pendingAction()]);
+        const consoleError = failNameLookups();
+
+        const response = await GET(new Request("http://localhost/api/task-approvals") as never);
+
+        expect(response.status).toBe(200);
+        const [approval] = (await response.json()).approvals;
+        expect(approval).toMatchObject({ taskId: "task-1", taskTitle: null, conversationLabel: null });
+        expect(consoleError).toHaveBeenCalledTimes(2);
+        consoleError.mockRestore();
+    });
+
+    it("keeps the title when only the conversation label cannot be loaded", async () => {
+        (requireAuthUser as jest.Mock).mockResolvedValue({ user: adminUser, response: null });
+        (getPendingApprovalTaskActions as jest.Mock).mockResolvedValue([pendingAction()]);
+        (resolveConversationLabels as jest.Mock).mockRejectedValueOnce(new Error("labels down"));
+        const consoleError = jest.spyOn(console, "error").mockImplementation(() => undefined);
+
+        const response = await GET(new Request("http://localhost/api/task-approvals") as never);
+
+        const [approval] = (await response.json()).approvals;
+        expect(approval).toMatchObject({ taskTitle: "Send the Q3 report", conversationLabel: null });
+        consoleError.mockRestore();
     });
 
     it("requires scope for non-admin and allows org manager", async () => {
@@ -441,6 +526,38 @@ describe("POST /api/task-approvals", () => {
             expect.objectContaining({ parameters: { to: "b@example.com", subject: "Hi" } })
         );
     });
+
+    it.each([
+        ["approve", "approved", 1],
+        ["reject", "rejected", 0],
+    ])(
+        "reports a saved %s as done when the names cannot be loaded afterwards",
+        async (decision, executionState, enqueued) => {
+            (requireAuthUser as jest.Mock).mockResolvedValue({ user: adminUser, response: null });
+            (getTaskActionById as jest.Mock).mockResolvedValue(pendingAction());
+            (assertCanDecideTaskExecutionApproval as jest.Mock).mockResolvedValue(undefined);
+            (updateTaskActionExecutionState as jest.Mock).mockResolvedValue(pendingAction({ executionState }));
+            const consoleError = failNameLookups();
+
+            const response = await POST(
+                new Request("http://localhost/api/task-approvals", {
+                    method: "POST",
+                    headers: { "content-type": "application/json" },
+                    body: JSON.stringify({ taskActionId: "507f1f77bcf86cd7994390a1", decision }),
+                }) as never
+            );
+
+            expect(response.status).toBe(200);
+            expect((await response.json()).approval).toMatchObject({
+                executionState,
+                taskTitle: null,
+                conversationLabel: null,
+            });
+            expect(updateTaskActionExecutionState).toHaveBeenCalledTimes(1);
+            expect(enqueueOutboxEvent).toHaveBeenCalledTimes(enqueued);
+            consoleError.mockRestore();
+        }
+    );
 
     it("rejects pending action without outbox event", async () => {
         (requireAuthUser as jest.Mock).mockResolvedValue({ user: adminUser, response: null });
