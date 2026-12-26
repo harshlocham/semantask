@@ -1,5 +1,40 @@
 # mobile
 
+## 3.0.1
+
+### Patch Changes
+
+- f0ae583: A failed login no longer reveals whether an account exists or a password was right.
+  - `POST /api/auth/login` answers 401 `Invalid email or password` for an unknown
+    email, a wrong password, an account without a password (Google sign-in only)
+    and an account that is not active. These used to have their own messages, and
+    403 or 400 for some.
+  - Each of these failures runs one password comparison, so they take about as
+    long as each other.
+  - Any other failure, such as a database error, answers 500 `Login failed`
+    instead of the internal error message.
+  - The mobile app no longer tries to refresh a stored session when a login is
+    refused.
+  - `loginUser` throws `InvalidCredentialsError` for them. Its `reason` keeps the
+    cause for the auth audit log.
+
+- 97e79a3: One password policy for every path that sets a password.
+  - `@semantask/types` exports `checkPasswordPolicy`, `passwordPolicyMessage`,
+    `PASSWORD_MIN_LENGTH` (8) and `PASSWORD_MAX_BYTES` (72, bcrypt's limit).
+    Length counts characters; the byte cap counts UTF-8 bytes. The password is
+    checked as it will be hashed, without trimming. Whitespace-only counts as
+    missing.
+  - `@semantask/auth` exports `assertPasswordPolicy` and `PasswordPolicyError`.
+    `registerService`, `verifyOtpAndRegisterService` (before the code is checked,
+    so a refused password does not spend it) and `changePasswordService` enforce
+    it.
+  - `POST /api/auth/verify-otp` refuses a password that breaks the policy with 400
+    before checking the code, and records `register_failed` / `weak_password`.
+    `POST /api/auth/change-password` uses the same rule and messages.
+  - The web register and account pages and the mobile register screen show the
+    same rule. Signup now needs 8 characters instead of the UI's 6.
+  - Existing accounts with shorter passwords can still log in.
+
 ## 3.0.0
 
 ### Major Changes

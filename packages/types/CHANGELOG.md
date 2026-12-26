@@ -1,5 +1,46 @@
 # @semantask/types
 
+## 2.3.0
+
+### Minor Changes
+
+- ccd54ff: Let a paused agent run be answered and resumed. A manager answers the question
+  on the task page (`POST /api/tasks/:id/clarification`); the reply is stored on
+  `Task.clarification` and execution is re-enqueued through the normal policy and
+  approval gates. The worker now reads the stored reply instead of `pausedReason`
+  (which holds the question), passes it to the LLM in both loops, and unblocks the
+  persistent-loop step that asked.
+- ef9a0fe: Due dates are calendar days.
+  - A task becomes overdue the day after its due day, by the viewer's own date.
+    It used to be overdue from the first moment of that day. Overdue emails wait
+    until the day has ended in every time zone.
+  - Everyone sees the same due day. Viewers west of UTC used to see the day before.
+  - "today", "tomorrow" and weekdays in a message are read from the date where the
+    sender wrote it. `POST /api/messages` takes an optional `sentOn` (`YYYY-MM-DD`);
+    if it is missing or invalid, the message's creation date in UTC is used.
+  - `GET /api/work-board` and `GET /api/organizations/:id/work-summary` take an
+    optional `today` (`YYYY-MM-DD`), the viewer's date. Without it, a task becomes
+    overdue once its due day has ended in every time zone.
+  - The suggestion page asks for a due date without a time, and any time of day
+    sent as a task's `dueAt` is dropped.
+
+- 97e79a3: One password policy for every path that sets a password.
+  - `@semantask/types` exports `checkPasswordPolicy`, `passwordPolicyMessage`,
+    `PASSWORD_MIN_LENGTH` (8) and `PASSWORD_MAX_BYTES` (72, bcrypt's limit).
+    Length counts characters; the byte cap counts UTF-8 bytes. The password is
+    checked as it will be hashed, without trimming. Whitespace-only counts as
+    missing.
+  - `@semantask/auth` exports `assertPasswordPolicy` and `PasswordPolicyError`.
+    `registerService`, `verifyOtpAndRegisterService` (before the code is checked,
+    so a refused password does not spend it) and `changePasswordService` enforce
+    it.
+  - `POST /api/auth/verify-otp` refuses a password that breaks the policy with 400
+    before checking the code, and records `register_failed` / `weak_password`.
+    `POST /api/auth/change-password` uses the same rule and messages.
+  - The web register and account pages and the mobile register screen show the
+    same rule. Signup now needs 8 characters instead of the UI's 6.
+  - Existing accounts with shorter passwords can still log in.
+
 ## 2.2.0
 
 ### Minor Changes
