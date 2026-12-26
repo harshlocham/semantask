@@ -79,10 +79,15 @@ function serializeTaskAction(action: PendingTaskAction, names: ApprovalNames) {
     };
 }
 
-/** Serialize approvals with their task titles and conversation labels, as `viewerId` sees them. */
+/**
+ * Serialize approvals with their task titles and conversation labels, as
+ * `viewerId` sees them. The names are display only, so a failed lookup leaves
+ * them null: POST calls this after the decision is saved and queued, and an
+ * error there would report a decision that went through as failed.
+ */
 async function serializeTaskActions(actions: PendingTaskAction[], viewerId: string) {
     const taskIds = Array.from(new Set(actions.map((action) => action.taskId.toString())));
-    const [conversationLabels, tasks] = await Promise.all([
+    const [labelsResult, tasksResult] = await Promise.allSettled([
         resolveConversationLabels(
             actions.map((action) => action.conversationId.toString()),
             viewerId
@@ -93,8 +98,16 @@ async function serializeTaskActions(actions: PendingTaskAction[], viewerId: stri
                   .lean<Array<{ _id: { toString(): string }; title?: string }>>()
             : Promise.resolve([]),
     ]);
+    if (labelsResult.status === "rejected") {
+        console.error("task-approvals: failed to load conversation labels", labelsResult.reason);
+    }
+    if (tasksResult.status === "rejected") {
+        console.error("task-approvals: failed to load task titles", tasksResult.reason);
+    }
+    const conversationLabels =
+        labelsResult.status === "fulfilled" ? labelsResult.value : new Map<string, string>();
     const taskTitles = new Map<string, string>();
-    for (const task of tasks) {
+    for (const task of tasksResult.status === "fulfilled" ? tasksResult.value : []) {
         if (task.title) taskTitles.set(task._id.toString(), task.title);
     }
     return actions.map((action) => serializeTaskAction(action, { taskTitles, conversationLabels }));
@@ -277,9 +290,9 @@ export async function POST(req: NextRequest) {
             });
 
             return NextResponse.json(
-            { approval: updated ? (await serializeTaskActions([updated], guard.user.id))[0] : null },
-            { status: 200 }
-        );
+                { approval: updated ? (await serializeTaskActions([updated], guard.user.id))[0] : null },
+                { status: 200 }
+            );
         }
 
         const patchAfter = asRecord(action.patch?.after);
