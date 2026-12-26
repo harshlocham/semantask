@@ -1,5 +1,278 @@
 # @semantask/web
 
+## 5.3.0
+
+### Minor Changes
+
+- ccd54ff: Let a paused agent run be answered and resumed. A manager answers the question
+  on the task page (`POST /api/tasks/:id/clarification`); the reply is stored on
+  `Task.clarification` and execution is re-enqueued through the normal policy and
+  approval gates. The worker now reads the stored reply instead of `pausedReason`
+  (which holds the question), passes it to the LLM in both loops, and unblocks the
+  persistent-loop step that asked.
+
+### Patch Changes
+
+- f02921b: Signing in as someone else in the same tab no longer shows the previous
+  person's data.
+  - Signing out clears the open chat, conversations, messages, tasks, suggestions
+    and notifications. So does another account signing in. This includes the
+    sign-out after a password change or after revoking every session.
+  - Messages queued offline are sent only for the account that wrote them. Other
+    people's wait in the browser until they sign in again.
+  - `POST /api/messages` answers 409 when the request names a `senderId` other
+    than the signed-in account. It used to save the message under the signed-in
+    account's name.
+  - Requests still running when the account changes no longer put the previous
+    person's data back.
+  - Logging out keeps you signed in and shows an error when the server refuses it.
+    It used to show the login page while the session still worked.
+  - A notification with the same dedupe key as an earlier one replaces it in the
+    tray.
+
+- 10a503b: Name the task and the conversation on each approval card.
+
+  Cards in the Approvals inbox linked to "Open task" and "Open conversation",
+  and the admin approval queue showed raw ids, so several pending requests could
+  not be told apart without opening each one. `GET /api/task-approvals` now
+  returns `taskTitle` and `conversationLabel`, and both pages show them. The
+  response no longer carries the stored `patch` or the `idempotencyKey`, which
+  only the server uses: it returns `agentRun` and `policyReasons`, the two things
+  the cards read from the patch.
+
+- 96a0468: Follow-ups to the approval and suggest_only work.
+  - A redelivered task no longer flips from completed to failed in any agent
+    loop. When a side effect passes verification, the idempotency row records
+    it, and a later replay of that side effect counts as verified. A replay of a
+    side effect that was never verified is still verified again.
+
+    Upgrade note: rows that succeeded before this release carry no verified
+    mark, so they cannot be told apart from unverified ones. An event redelivered
+    across the deploy (for example one released at shutdown) re-runs
+    verification on a cached replay, which has no tool output to check, and can
+    mark the task failed even though its side effect ran. The replay does not
+    repeat the side effect, but a fresh approval to retry it would. To avoid
+    this, let in-flight task execution events drain before deploying.
+
+  - A reviewer-approved run that fails is logged as
+    `execution.approved_run.failed` instead of `execution.policy.false_auto_execute`,
+    including an approved re-entry that the policy passed as auto_execute.
+  - `POST /api/task-approvals` returns 400 for a body that is not JSON or a
+    `taskActionId` that is not an ObjectId, instead of 500.
+  - The "Allow AI tools" availability check runs again when the window regains
+    focus, so a mode changed elsewhere clears the block without a reload, and a
+    newly loaded task reads as loading until its check settles. A slow earlier
+    check can no longer overwrite a newer answer.
+
+- e2382c6: Run an approved single tool call exactly as approved. Approving a proposed
+  call (for example the send_email proposed when a suggestion is accepted) used
+  to do nothing: the re-run asked for approval again and stopped. Now the run
+  skips planning and makes only that call, with the parameters the reviewer
+  approved, through ToolExecutor's usual checks. ToolExecutor denies any other
+  tool or parameters in that run with `APPROVAL_MISMATCH`. If the call fails or
+  needs clarification, the task fails with the reason and nothing is retried
+  without a new approval, including on a redelivered event: ToolExecutor refuses
+  to run a failed approved call again (`APPROVED_CALL_ALREADY_FAILED`).
+
+  The approvals route now refuses edited parameters on an "Allow AI tools"
+  request, whose run plans its own calls, and the approvals inbox hides the
+  parameter editor for those rows.
+
+- 00ab718: Stop the conversation filters from firing a refused request on every keystroke.
+  - The inbox, work board, approvals inbox, and admin approval queue each had a
+    free-text conversation id filter that sent a request with whatever was typed
+    so far. Every partial id came back 403 (or 500 on the approval endpoints).
+    The filters now send a typed conversation id only once it is complete (24
+    hex characters) or cleared, keep the last applied filter while you edit, and
+    show a hint until the id is complete. A `?conversationId=` link is still
+    applied as given, so a malformed link is refused rather than quietly showing
+    another list.
+  - When a complete id is refused, the inbox and board now say "You don't have
+    access to that conversation, or it doesn't exist." instead of "Forbidden".
+    To make that possible, the shared API `request` helper now throws
+    `ApiHttpError` (an `Error` with the same message, plus the HTTP status), so
+    the approvals inbox's existing 403 message also shows now.
+  - The admin approval queue ignores a slow response for a filter that has since
+    changed, so it no longer shows another conversation's approvals.
+  - `GET /api/task-approvals` now answers 400 for a malformed `conversationId`
+    before any lookup or access check. It used to pass it to
+    `Conversation.findById`, which threw and returned a 500. Only an omitted or
+    empty `conversationId` means no filter; a whitespace-only value is rejected
+    too, so it cannot widen the scope to the org or global queue.
+
+- 9f2d2ef: Work pages name a direct conversation after the other person, like the
+  conversation list. They used the first participant, so people often saw their
+  own name. Someone who is not in the conversation sees both names.
+
+  Signing in as someone else without reloading the page now starts with an empty
+  query cache, so nothing fetched for the previous account is shown.
+
+  `resolveConversationLabels`, `listWorkSuggestions`, `listWorkBoard`,
+  `getOrganizationWorkSummary` and `enrichTaskForProduct` now require the
+  viewer's id.
+
+- ef9a0fe: Due dates are calendar days.
+  - A task becomes overdue the day after its due day, by the viewer's own date.
+    It used to be overdue from the first moment of that day. Overdue emails wait
+    until the day has ended in every time zone.
+  - Everyone sees the same due day. Viewers west of UTC used to see the day before.
+  - "today", "tomorrow" and weekdays in a message are read from the date where the
+    sender wrote it. `POST /api/messages` takes an optional `sentOn` (`YYYY-MM-DD`);
+    if it is missing or invalid, the message's creation date in UTC is used.
+  - `GET /api/work-board` and `GET /api/organizations/:id/work-summary` take an
+    optional `today` (`YYYY-MM-DD`), the viewer's date. Without it, a task becomes
+    overdue once its due day has ended in every time zone.
+  - The suggestion page asks for a due date without a time, and any time of day
+    sent as a task's `dueAt` is dropped.
+
+- c6680b1: Fix the explicit "request execution" approval flow. The worker now settles each
+  request: it becomes the row a reviewer approves, or moves to `approved` or
+  `blocked` when policy decides, so a later request is no longer stuck as
+  `alreadyPending`. Each request gets its own idempotency and outbox keys. A
+  reviewer's approval of an explicit request now satisfies `approval_required`, so
+  approved runs in `require_approval` mode execute instead of asking for approval
+  again. Other approval rows, which name one tool call with exact parameters, keep
+  the old behaviour. Under
+  `suggest_only`, an approved request is stopped before the agent run with a clear
+  reason, since tools cannot run in that mode; the unused mode-denial bypass is
+  removed.
+  The task's lifecycle state also moves to `failed` there, so the board no longer
+  shows an approved task as awaiting approval.
+  Live clients also receive the task snapshot after a block, so Cancel and the
+  status update without a reload.
+- f0ae583: A failed login no longer reveals whether an account exists or a password was right.
+  - `POST /api/auth/login` answers 401 `Invalid email or password` for an unknown
+    email, a wrong password, an account without a password (Google sign-in only)
+    and an account that is not active. These used to have their own messages, and
+    403 or 400 for some.
+  - Each of these failures runs one password comparison, so they take about as
+    long as each other.
+  - Any other failure, such as a database error, answers 500 `Login failed`
+    instead of the internal error message.
+  - The mobile app no longer tries to refresh a stored session when a login is
+    refused.
+  - `loginUser` throws `InvalidCredentialsError` for them. Its `reason` keeps the
+    cause for the auth audit log.
+
+- 989e348: Show a task made by hand as created manually on its detail page.
+
+  With no actions yet, the Activity list fell back to "Suggestion created →
+  Accepted" even for a task that never had a suggestion, and the Source card
+  offered "View original message" for a task with no source message. A task
+  without a suggestion now reads "Created manually", and the link only shows
+  when there is a message to open.
+
+- 2951358: Stop tasks from reading as pending approval forever.
+  - A task now counts as pending approval only while one of its rows is
+    `approval_pending`, the state that needs a reviewer. `requested` rows were
+    counted too, and several kinds are never settled (the classification-path
+    row, the row manual task creation wrote, and explicit requests from before
+    the worker settled them), so those tasks stayed "Awaiting approval". This
+    fixes existing tasks at read time; no data is rewritten.
+  - Creating a task from the task panel (`POST /api/tasks`) is now coordination
+    only, like accepting a suggestion. It no longer writes a `requested` row or
+    queues an agent run. That enqueue skipped the write-side suggest_only
+    refusal, and outside suggest_only it started a run without a manager
+    request. A manager asks for tools with "Allow AI tools" instead: the task
+    detail page now offers it on any open task that has never run, alongside
+    the existing Retry after a failed run.
+
+- 0b88a83: Limit email OTP guessing at signup.
+  - Each emailed code allows 5 guesses (`OTP_MAX_ATTEMPTS`). Every guess claims an
+    attempt atomically before the code is compared, so parallel guesses each use
+    one. The guess that reaches the cap deletes the code, and a new one must be
+    requested. `verifyEmailOtpService` throws `OtpAttemptsExceededError` in that
+    case. Codes issued before this release have no `attempts` field and are
+    counted from zero.
+  - `POST /api/auth/verify-otp` is rate-limited per IP and per email with the
+    `register` limits (3 per minute, with escalating backoff). It answers 429 when
+    rate-limited or when the code's attempts are used up, and records a
+    `register_failed` auth event for both.
+  - The `Otp` model has a new `attempts` field (default 0).
+
+- aec5f9b: The profile picture upload button is named "Upload profile picture" for screen
+  readers, and it shows on keyboard focus and on touch screens, not only on mouse
+  hover. The profile dialog's title reads "Change your profile picture".
+- 8d2c1c2: Stop retrying a page's data request that the server refused with a 4xx.
+
+  React Query was set to retry every failed query once, so a 401, 403 or 404
+  went out twice, logged a second error and showed its error state a second
+  later. A query is now retried once only after a network error, a 5xx or a 429.
+
+- a1f1b15: Remove `POST /api/auth/register`. It created a verified, active account and
+  signed it in without checking the email OTP or any password rule, so anyone
+  could register an address they don't own. No client called it: signup goes
+  through `POST /api/auth/sendOtp` and `POST /api/auth/verify-otp`, which is
+  unchanged. A request to the old path now gets a 404.
+- 97e79a3: One password policy for every path that sets a password.
+  - `@semantask/types` exports `checkPasswordPolicy`, `passwordPolicyMessage`,
+    `PASSWORD_MIN_LENGTH` (8) and `PASSWORD_MAX_BYTES` (72, bcrypt's limit).
+    Length counts characters; the byte cap counts UTF-8 bytes. The password is
+    checked as it will be hashed, without trimming. Whitespace-only counts as
+    missing.
+  - `@semantask/auth` exports `assertPasswordPolicy` and `PasswordPolicyError`.
+    `registerService`, `verifyOtpAndRegisterService` (before the code is checked,
+    so a refused password does not spend it) and `changePasswordService` enforce
+    it.
+  - `POST /api/auth/verify-otp` refuses a password that breaks the policy with 400
+    before checking the code, and records `register_failed` / `weak_password`.
+    `POST /api/auth/change-password` uses the same rule and messages.
+  - The web register and account pages and the mobile register screen show the
+    same rule. Signup now needs 8 characters instead of the UI's 6.
+  - Existing accounts with shorter passwords can still log in.
+
+- d8f3e03: Stop offering AI tool execution in suggest_only workspaces. Under suggest_only
+  an approved request is stopped before it runs, so a request could only end in a
+  block. `requestTaskExecution` now refuses it with a `ConflictError` (409) before
+  creating a request row, and the new `getTaskExecutionRequestAvailability`,
+  served at `GET /api/tasks/:id/request-execution`, reports the task's execution
+  mode. The work inbox, suggestion detail, chat suggestion card, and the task
+  detail Retry button use it to disable the action and say why.
+- 69a25f1: Chat suggestion cards have a real review step.
+  - "Review & approve" created the task on the first click. The button now reads
+    "Review" and opens a form in the card with the AI's title, owner, due date and
+    priority filled in. The task is created, and its owner notified, only on
+    "Create task".
+  - `POST /api/work-suggestions/:id/accept` and `acceptWorkSuggestion` take an
+    optional `title` (3 to 200 characters) for the new task. The suggestion keeps
+    its original title.
+  - A tool action proposed on accept is drafted from the task's title, so it
+    matches what the reviewer approved.
+  - "Accept & assign" in the inbox with "Unassigned" selected now leaves the task
+    unassigned. It used to assign and notify the AI's suggested person.
+  - The owner picker in the inbox and on the suggestion page shows the suggested
+    person even when they aren't in its list, instead of showing "Unassigned".
+
+- 4bb722c: Let users create a manual conversation task by pressing Enter in its title field while keeping the description field multiline.
+- a888560: Log a warning, at most once a minute for each of the rate limiter and the user state cache, when either falls back because Upstash timed out or returned an error.
+- a888560: Make the Upstash rate limiter fail fast. Each call now gets a 500ms timeout and no SDK retries, including the block check in `enforceAuthRateLimit`. A timeout or error falls back to the in-memory limiter, so a host that stops answering no longer allows requests without a limit or leaves auth requests waiting.
+- a888560: Make the Upstash user state cache fail fast. Each call now gets a 500ms timeout and no SDK retries, so an unreachable host costs a cache miss instead of about 8.7s per authenticated request.
+- 9cbf03d: Read the Board and dashboard flags per request on every workspace page.
+
+  The workspace layouts of `/app`, `/account` and `/organizations` (and the
+  other sections that render the workspace sidebar) were rendered statically, so
+  `COORDINATION_BOARD` and `ORG_DASHBOARD` were read once at build time there,
+  and the Board link appeared or disappeared as you moved between pages. Every
+  layout that renders the sidebar is now rendered per request.
+
+- Updated dependencies [f02921b]
+- Updated dependencies [ccd54ff]
+- Updated dependencies [bd3582f]
+- Updated dependencies [9f2d2ef]
+- Updated dependencies [ef9a0fe]
+- Updated dependencies [c6680b1]
+- Updated dependencies [f0ae583]
+- Updated dependencies [2951358]
+- Updated dependencies [0b88a83]
+- Updated dependencies [bd3582f]
+- Updated dependencies [97e79a3]
+- Updated dependencies [d8f3e03]
+- Updated dependencies [69a25f1]
+- Updated dependencies [c244703]
+  - @semantask/services@3.4.0
+  - @semantask/types@2.3.0
+  - @semantask/auth@3.1.0
+
 ## 5.2.1
 
 ### Patch Changes
