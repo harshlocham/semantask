@@ -405,13 +405,15 @@ export function WorkTaskDetailView({ taskId }: { taskId: string }) {
                         {task.suggestionId ? (
                             <p className="mt-0.5 text-xs text-muted-foreground">Created from an accepted suggestion.</p>
                         ) : null}
-                        <Link
-                            href={conversationMessageHref(task.conversationId, task.sourceMessageIds[0])}
-                            className="mt-2 inline-flex text-xs font-medium text-primary hover:underline"
-                            data-testid="work-task-source"
-                        >
-                            View original message
-                        </Link>
+                        {task.sourceMessageIds?.length ? (
+                            <Link
+                                href={conversationMessageHref(task.conversationId, task.sourceMessageIds[0])}
+                                className="mt-2 inline-flex text-xs font-medium text-primary hover:underline"
+                                data-testid="work-task-source"
+                            >
+                                View original message
+                            </Link>
+                        ) : null}
                     </section>
                 </aside>
 
@@ -419,7 +421,9 @@ export function WorkTaskDetailView({ taskId }: { taskId: string }) {
                     <h2 className="text-sm font-semibold text-foreground">Activity</h2>
                     <ol className="mt-2" data-testid="work-task-timeline">
                         {actions.length === 0 ? (
-                            <li className="text-sm text-muted-foreground">Suggestion created → Accepted</li>
+                            <li className="text-sm text-muted-foreground">
+                                {task.suggestionId ? "Suggestion created → Accepted" : "Created manually"}
+                            </li>
                         ) : (
                             actions.map((action, index) => (
                                 <li key={action._id} className="relative flex gap-3 pb-3 last:pb-0">
