@@ -81,8 +81,8 @@ const isUnsent = (message: UIMessage): boolean => message.isTemp === true;
  * One conversation's messages, oldest first, with unsent ones last in the order
  * they were written. Of two copies of a message, the later in `messages` wins.
  *
- * Ordered by id, as the server pages them. `createdAt` would not do: a message
- * deleted live is replaced by a stub without one.
+ * Ordered by id, not `createdAt`: that is how the server pages them, so the list
+ * reads the same before and after a reload.
  */
 const orderMessages = (messages: UIMessage[]): UIMessage[] => {
     const unique = Array.from(new Map(messages.map((m) => [idOf(m), m])).values());

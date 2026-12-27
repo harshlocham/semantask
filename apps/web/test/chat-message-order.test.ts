@@ -83,7 +83,7 @@ describe("message order in a conversation", () => {
         expect(contents()).toEqual(["message 1", "after the edit"]);
     });
 
-    it("leaves a deleted message in its place, though a live delete drops its date", () => {
+    it("leaves a message in its place when its deleted copy has no date", () => {
         store().setMessages(CONVERSATION, [sent(1), sent(2), sent(3)]);
         store().updateDeletedMessage({
             _id: idAt(2),
