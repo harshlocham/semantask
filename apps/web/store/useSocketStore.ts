@@ -82,6 +82,7 @@ const useSocketStore = create<SocketState>((set, get) => ({
                 content: payload.content,
                 messageType: payload.messageType,
                 status: "pending",
+                isTemp: true,
                 createdAt: new Date(),
             });
         }
