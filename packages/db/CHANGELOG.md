@@ -1,5 +1,45 @@
 # @semantask/db
 
+## 3.4.0
+
+### Minor Changes
+
+- ccd54ff: Let a paused agent run be answered and resumed. A manager answers the question
+  on the task page (`POST /api/tasks/:id/clarification`); the reply is stored on
+  `Task.clarification` and execution is re-enqueued through the normal policy and
+  approval gates. The worker now reads the stored reply instead of `pausedReason`
+  (which holds the question), passes it to the LLM in both loops, and unblocks the
+  persistent-loop step that asked.
+
+### Patch Changes
+
+- ef9a0fe: Due dates are calendar days.
+  - A task becomes overdue the day after its due day, by the viewer's own date.
+    It used to be overdue from the first moment of that day. Overdue emails wait
+    until the day has ended in every time zone.
+  - Everyone sees the same due day. Viewers west of UTC used to see the day before.
+  - "today", "tomorrow" and weekdays in a message are read from the date where the
+    sender wrote it. `POST /api/messages` takes an optional `sentOn` (`YYYY-MM-DD`);
+    if it is missing or invalid, the message's creation date in UTC is used.
+  - `GET /api/work-board` and `GET /api/organizations/:id/work-summary` take an
+    optional `today` (`YYYY-MM-DD`), the viewer's date. Without it, a task becomes
+    overdue once its due day has ended in every time zone.
+  - The suggestion page asks for a due date without a time, and any time of day
+    sent as a task's `dueAt` is dropped.
+
+- 0b88a83: Limit email OTP guessing at signup.
+  - Each emailed code allows 5 guesses (`OTP_MAX_ATTEMPTS`). Every guess claims an
+    attempt atomically before the code is compared, so parallel guesses each use
+    one. The guess that reaches the cap deletes the code, and a new one must be
+    requested. `verifyEmailOtpService` throws `OtpAttemptsExceededError` in that
+    case. Codes issued before this release have no `attempts` field and are
+    counted from zero.
+  - `POST /api/auth/verify-otp` is rate-limited per IP and per email with the
+    `register` limits (3 per minute, with escalating backoff). It answers 429 when
+    rate-limited or when the code's attempts are used up, and records a
+    `register_failed` auth event for both.
+  - The `Otp` model has a new `attempts` field (default 0).
+
 ## 3.3.0
 
 ### Minor Changes
