@@ -1,5 +1,124 @@
 # @semantask/services
 
+## 3.4.0
+
+### Minor Changes
+
+- ccd54ff: Let a paused agent run be answered and resumed. A manager answers the question
+  on the task page (`POST /api/tasks/:id/clarification`); the reply is stored on
+  `Task.clarification` and execution is re-enqueued through the normal policy and
+  approval gates. The worker now reads the stored reply instead of `pausedReason`
+  (which holds the question), passes it to the LLM in both loops, and unblocks the
+  persistent-loop step that asked.
+- bd3582f: Stop treating an LLM timeout or error at ingress as a final regex classification.
+
+  The worker now allows 15 seconds per classifier call and retries retryable failures up to twice with backoff. If the LLM still fails, the message stays unclassified and the `message.created` outbox event is retried. A missing API key still uses regex, and `shadow` and `regex` modes are unchanged.
+
+- 9f2d2ef: Work pages name a direct conversation after the other person, like the
+  conversation list. They used the first participant, so people often saw their
+  own name. Someone who is not in the conversation sees both names.
+
+  Signing in as someone else without reloading the page now starts with an empty
+  query cache, so nothing fetched for the previous account is shown.
+
+  `resolveConversationLabels`, `listWorkSuggestions`, `listWorkBoard`,
+  `getOrganizationWorkSummary` and `enrichTaskForProduct` now require the
+  viewer's id.
+
+- ef9a0fe: Due dates are calendar days.
+  - A task becomes overdue the day after its due day, by the viewer's own date.
+    It used to be overdue from the first moment of that day. Overdue emails wait
+    until the day has ended in every time zone.
+  - Everyone sees the same due day. Viewers west of UTC used to see the day before.
+  - "today", "tomorrow" and weekdays in a message are read from the date where the
+    sender wrote it. `POST /api/messages` takes an optional `sentOn` (`YYYY-MM-DD`);
+    if it is missing or invalid, the message's creation date in UTC is used.
+  - `GET /api/work-board` and `GET /api/organizations/:id/work-summary` take an
+    optional `today` (`YYYY-MM-DD`), the viewer's date. Without it, a task becomes
+    overdue once its due day has ended in every time zone.
+  - The suggestion page asks for a due date without a time, and any time of day
+    sent as a task's `dueAt` is dropped.
+
+- c6680b1: Fix the explicit "request execution" approval flow. The worker now settles each
+  request: it becomes the row a reviewer approves, or moves to `approved` or
+  `blocked` when policy decides, so a later request is no longer stuck as
+  `alreadyPending`. Each request gets its own idempotency and outbox keys. A
+  reviewer's approval of an explicit request now satisfies `approval_required`, so
+  approved runs in `require_approval` mode execute instead of asking for approval
+  again. Other approval rows, which name one tool call with exact parameters, keep
+  the old behaviour. Under
+  `suggest_only`, an approved request is stopped before the agent run with a clear
+  reason, since tools cannot run in that mode; the unused mode-denial bypass is
+  removed.
+  The task's lifecycle state also moves to `failed` there, so the board no longer
+  shows an approved task as awaiting approval.
+  Live clients also receive the task snapshot after a block, so Cancel and the
+  status update without a reload.
+- bd3582f: Add `requeue:dead-letter-messages`, which moves dead-lettered `message.created` outbox events back to pending with attempts reset. Pass `--dry-run` to count them without writing.
+- d8f3e03: Stop offering AI tool execution in suggest_only workspaces. Under suggest_only
+  an approved request is stopped before it runs, so a request could only end in a
+  block. `requestTaskExecution` now refuses it with a `ConflictError` (409) before
+  creating a request row, and the new `getTaskExecutionRequestAvailability`,
+  served at `GET /api/tasks/:id/request-execution`, reports the task's execution
+  mode. The work inbox, suggestion detail, chat suggestion card, and the task
+  detail Retry button use it to disable the action and say why.
+- 69a25f1: Chat suggestion cards have a real review step.
+  - "Review & approve" created the task on the first click. The button now reads
+    "Review" and opens a form in the card with the AI's title, owner, due date and
+    priority filled in. The task is created, and its owner notified, only on
+    "Create task".
+  - `POST /api/work-suggestions/:id/accept` and `acceptWorkSuggestion` take an
+    optional `title` (3 to 200 characters) for the new task. The suggestion keeps
+    its original title.
+  - A tool action proposed on accept is drafted from the task's title, so it
+    matches what the reviewer approved.
+  - "Accept & assign" in the inbox with "Unassigned" selected now leaves the task
+    unassigned. It used to assign and notify the AI's suggested person.
+  - The owner picker in the inbox and on the suggestion page shows the suggested
+    person even when they aren't in its list, instead of showing "Unassigned".
+
+### Patch Changes
+
+- f02921b: Signing in as someone else in the same tab no longer shows the previous
+  person's data.
+  - Signing out clears the open chat, conversations, messages, tasks, suggestions
+    and notifications. So does another account signing in. This includes the
+    sign-out after a password change or after revoking every session.
+  - Messages queued offline are sent only for the account that wrote them. Other
+    people's wait in the browser until they sign in again.
+  - `POST /api/messages` answers 409 when the request names a `senderId` other
+    than the signed-in account. It used to save the message under the signed-in
+    account's name.
+  - Requests still running when the account changes no longer put the previous
+    person's data back.
+  - Logging out keeps you signed in and shows an error when the server refuses it.
+    It used to show the login page while the session still worked.
+  - A notification with the same dedupe key as an earlier one replaces it in the
+    tray.
+
+- 2951358: Stop tasks from reading as pending approval forever.
+  - A task now counts as pending approval only while one of its rows is
+    `approval_pending`, the state that needs a reviewer. `requested` rows were
+    counted too, and several kinds are never settled (the classification-path
+    row, the row manual task creation wrote, and explicit requests from before
+    the worker settled them), so those tasks stayed "Awaiting approval". This
+    fixes existing tasks at read time; no data is rewritten.
+  - Creating a task from the task panel (`POST /api/tasks`) is now coordination
+    only, like accepting a suggestion. It no longer writes a `requested` row or
+    queues an agent run. That enqueue skipped the write-side suggest_only
+    refusal, and outside suggest_only it started a run without a manager
+    request. A manager asks for tools with "Allow AI tools" instead: the task
+    detail page now offers it on any open task that has never run, alongside
+    the existing Retry after a failed run.
+
+- c244703: Stop the task worker gracefully on `SIGTERM` or `SIGINT`. It finishes the current event and hands back the rest of its batch, so a deploy no longer delays claimed events by 5 minutes. `TASK_WORKER_SHUTDOWN_GRACE_MS` sets how long it waits, 20 seconds by default and at most 25. Adds `releaseClaimedOutboxEvent`, which hands an event back only while the given worker still holds it.
+- Updated dependencies [ccd54ff]
+- Updated dependencies [ef9a0fe]
+- Updated dependencies [0b88a83]
+- Updated dependencies [97e79a3]
+  - @semantask/types@2.3.0
+  - @semantask/db@3.4.0
+
 ## 3.3.0
 
 ### Minor Changes
