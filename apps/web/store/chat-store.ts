@@ -74,7 +74,25 @@ const idOf = (
     return typeof id === "string" ? id : id.toString();
 };
 
-const isTempId = (id: string) => id.startsWith("temp_");
+/** Written here and not saved yet: its id is made up by this client. */
+const isUnsent = (message: UIMessage): boolean => message.isTemp === true;
+
+/**
+ * One conversation's messages, oldest first, with unsent ones last in the order
+ * they were written. Of two copies of a message, the later in `messages` wins.
+ *
+ * Ordered by id, not `createdAt`: that is how the server pages them, so the list
+ * reads the same before and after a reload.
+ */
+const orderMessages = (messages: UIMessage[]): UIMessage[] => {
+    const unique = Array.from(new Map(messages.map((m) => [idOf(m), m])).values());
+    const saved = unique.filter((m) => !isUnsent(m)).sort((left, right) => {
+        const leftId = idOf(left);
+        const rightId = idOf(right);
+        return leftId < rightId ? -1 : leftId > rightId ? 1 : 0;
+    });
+    return [...saved, ...unique.filter(isUnsent)];
+};
 
 const senderIdOf = (message: UIMessage): string =>
     typeof message.sender === "string"
@@ -217,23 +235,11 @@ const useChatStore = create<ChatStore>((set) => ({
         set((state) => {
             const prev = state.messagesByConversation[conversationId] || [];
 
-            const confirmedIds = new Set(msgs.map(idOf));
-
-            const tempMessages = prev.filter(
-                (m) => isTempId(idOf(m)) && !confirmedIds.has(idOf(m))
-            );
-
-            const base = appendToTop
-                ? [...msgs, ...prev.filter((m) => !isTempId(idOf(m)))]
-                : [...prev.filter((m) => !isTempId(idOf(m))), ...msgs];
-
-            const combined = [...base, ...tempMessages];
-
             return {
                 messagesByConversation: {
                     ...state.messagesByConversation,
-                    [conversationId]: Array.from(
-                        new Map(combined.map((m) => [idOf(m), m])).values()
+                    [conversationId]: orderMessages(
+                        appendToTop ? [...msgs, ...prev] : [...prev, ...msgs]
                     ),
                 },
             };
@@ -289,7 +295,7 @@ const useChatStore = create<ChatStore>((set) => ({
                 conversations,
                 messagesByConversation: {
                     ...state.messagesByConversation,
-                    [conversationId]: [...current, msg],
+                    [conversationId]: orderMessages([...current, msg]),
                 },
             };
         }),
@@ -300,10 +306,6 @@ const useChatStore = create<ChatStore>((set) => ({
 
             const mapped = current.map((m) =>
                 idOf(m) === tempId ? realMessage : m
-            );
-
-            const deduped = Array.from(
-                new Map(mapped.map((m) => [idOf(m), m])).values()
             );
 
             return {
@@ -318,7 +320,7 @@ const useChatStore = create<ChatStore>((set) => ({
                 ) as (ClientConversation)[]),
                 messagesByConversation: {
                     ...state.messagesByConversation,
-                    [conversationId]: deduped,
+                    [conversationId]: orderMessages(mapped),
                 },
             };
         }),
@@ -497,7 +499,7 @@ const useChatStore = create<ChatStore>((set) => ({
             return {
                 messagesByConversation: {
                     ...state.messagesByConversation,
-                    [conversationId]: current.filter((m) => !isTempId(idOf(m))),
+                    [conversationId]: current.filter((m) => !isUnsent(m)),
                 },
             };
         }),
@@ -566,7 +568,7 @@ const useChatStore = create<ChatStore>((set) => ({
                 return {};
             }
 
-            const updatedMessages = [...existing, message];
+            const updatedMessages = orderMessages([...existing, message]);
 
             const isOpen = state.selectedConversationId === conversationId;
             const senderId = senderIdOf(message);
